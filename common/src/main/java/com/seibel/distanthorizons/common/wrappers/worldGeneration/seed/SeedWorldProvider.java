@@ -1,0 +1,366 @@
+/*
+ *    This file is part of a modified build of the Distant Horizons mod
+ *    licensed under the GNU LGPL v3 License.
+ *
+ *    Distant Horizons: Copyright (C) 2020 James Seibel
+ *    Seed generation for multiplayer: added 2026-12, not part of the official mod.
+ *
+ *    This program is free software: you can redistribute it and/or modify
+ *    it under the terms of the GNU Lesser General Public License as published by
+ *    the Free Software Foundation, version 3.
+ *
+ *    This program is distributed in the hope that it will be useful,
+ *    but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *    GNU Lesser General Public License for more details.
+ */
+
+package com.seibel.distanthorizons.common.wrappers.worldGeneration.seed;
+
+import com.seibel.distanthorizons.core.wrapperInterfaces.worldGeneration.ISeedWorldProvider;
+
+#if MC_VER < MC_26_3_0
+
+import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
+import com.seibel.distanthorizons.core.wrapperInterfaces.world.IServerLevelWrapper;
+
+/** only supported on MC 26.3 and newer */
+public class SeedWorldProvider implements ISeedWorldProvider
+{
+	public static final SeedWorldProvider INSTANCE = new SeedWorldProvider();
+	
+	@Override
+	public boolean hasSeedFor(IClientLevelWrapper clientLevelWrapper) { return false; }
+	@Override
+	public IServerLevelWrapper getOrCreateServerLevel(IClientLevelWrapper clientLevelWrapper) { throw new UnsupportedOperationException(); }
+	@Override
+	public int getMaxConcurrentTasks() { return 1; }
+	@Override
+	public boolean isPausedByLowFps() { return false; }
+	@Override
+	public int getMinFps() { return 0; }
+	@Override
+	public int getMaxDetailedDistanceInBlocks() { return -1; }
+	@Override
+	public void closeAll() { }
+}
+
+#else
+
+import com.seibel.distanthorizons.common.wrappers.world.ServerLevelWrapper;
+import com.mojang.blaze3d.platform.Monitor;
+import com.seibel.distanthorizons.core.config.Config;
+import com.seibel.distanthorizons.core.logging.DhLogger;
+import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
+import com.seibel.distanthorizons.core.render.CameraZoom;
+import com.seibel.distanthorizons.core.util.WorldGenUtil;
+import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
+import com.seibel.distanthorizons.core.wrapperInterfaces.world.IServerLevelWrapper;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.levelgen.WorldOptions;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.OptionalLong;
+
+/**
+ * Reads the seeds from a text file and creates a {@link SeedGhostServer} when one of them
+ * matches the server the player is connected to. <br>
+ * Servers send a hash of their seed to every client, so a wrong seed is never used.
+ */
+public class SeedWorldProvider implements ISeedWorldProvider
+{
+	private static final DhLogger LOGGER = new DhLoggerBuilder().build();
+	
+	public static final SeedWorldProvider INSTANCE = new SeedWorldProvider();
+	
+	private static final String CONFIG_FILE_NAME = "DistantHorizons-seeds.txt";
+	/** used by older versions of this file, these are in the settings menu now */
+	private static final String[] OLD_KEYS = { "max_tasks", "detailed_radius_chunks" };
+	
+	/** don't use 100%, otherwise the smallest drop would stop generating */
+	private static final double MAX_PERCENT_OF_FPS_LIMIT = 0.9;
+	/** the FPS is only measured once per second */
+	private static final long FPS_RECOVER_TIME_IN_MS = 1_500L;
+	
+	private volatile boolean pausedByLowFps = false;
+	private volatile long lastLowFpsMs = 0L;
+	private volatile double lastLowFpsLimit = 0.0;
+	
+	/** in blocks, small movements like being pushed don't count */
+	private static final double STANDING_STILL_DISTANCE = 0.5;
+	private static final long STANDING_STILL_TIME_IN_MS = 1_000L;
+	private double lastStillX = 0.0;
+	private double lastStillY = 0.0;
+	private double lastStillZ = 0.0;
+	private long lastMoveMs = 0L;
+	
+	/** null until terrain needs to be generated */
+	@Nullable
+	private SeedGhostServer ghostServer = null;
+	
+	
+	
+	private SeedWorldProvider() { }
+	
+	
+	
+	//=======//
+	// seeds //
+	//=======//
+	//region
+	
+	@Override
+	public boolean hasSeedFor(@NotNull IClientLevelWrapper clientLevelWrapper)
+	{
+		try
+		{
+			return this.findSeed(clientLevelWrapper).isPresent();
+		}
+		catch (Exception e)
+		{
+			LOGGER.error("Unable to read the seeds from ["+CONFIG_FILE_NAME+"], error: ["+e.getMessage()+"].", e);
+			return false;
+		}
+	}
+	private OptionalLong findSeed(IClientLevelWrapper clientLevelWrapper) throws IOException
+	{
+		if (!isVanillaDimension(getDimension(clientLevelWrapper)))
+		{
+			return OptionalLong.empty();
+		}
+		
+		long levelHashedSeed = clientLevelWrapper.getHashedSeed();
+		for (long seed : this.readConfig())
+		{
+			if (BiomeManager.obfuscateSeed(seed) == levelHashedSeed)
+			{
+				return OptionalLong.of(seed);
+			}
+		}
+		return OptionalLong.empty();
+	}
+	
+	private static ResourceKey<Level> getDimension(IClientLevelWrapper clientLevelWrapper)
+	{ return ((ClientLevel) clientLevelWrapper.getWrappedMcObject()).dimension(); }
+	private static boolean isVanillaDimension(ResourceKey<Level> dimension)
+	{ return dimension == Level.OVERWORLD || dimension == Level.NETHER || dimension == Level.END; }
+	
+	private List<Long> readConfig() throws IOException
+	{
+		Path configPath = Minecraft.getInstance().gameDirectory.toPath().resolve("config").resolve(CONFIG_FILE_NAME);
+		if (!Files.exists(configPath))
+		{
+			Files.createDirectories(configPath.getParent());
+			Files.write(configPath, DEFAULT_CONFIG.getBytes(StandardCharsets.UTF_8));
+		}
+		
+		
+		ArrayList<Long> seeds = new ArrayList<>();
+		for (String line : Files.readAllLines(configPath, StandardCharsets.UTF_8))
+		{
+			line = line.trim();
+			if (line.isEmpty() || line.startsWith("#"))
+			{
+				continue;
+			}
+			
+			if (line.startsWith(OLD_KEYS[0]) || line.startsWith(OLD_KEYS[1]))
+			{
+				continue;
+			}
+			
+			// same logic as the "create world" screen, so text seeds work as well
+			WorldOptions.parseSeed(line).ifPresent(seeds::add);
+		}
+		return seeds;
+	}
+	private static final String DEFAULT_CONFIG = ""
+		+ "# Distant Horizons - seed generation for multiplayer\n"
+		+ "#\n"
+		+ "# Write one world seed per line (the number shown by /seed).\n"
+		+ "# When you join a server that uses one of these seeds, the terrain you haven't\n"
+		+ "# explored yet is generated on this computer and shown in the distance.\n"
+		+ "# Other servers aren't affected.\n"
+		+ "#\n"
+		+ "# Everything else is in the game: Options -> Distant Horizons -> Seed Terrain & Zoom\n"
+		+ "\n";
+	
+	//endregion
+	
+	
+	
+	//=============//
+	// performance //
+	//=============//
+	//region
+	
+	@Override
+	public int getMaxConcurrentTasks() { return this.isPausedByLowFps() ? 0 : Config.Client.SeedTerrain.maxTasks.get(); }
+	
+	@Override
+	public boolean isPausedByLowFps()
+	{
+		int minFps = this.getMinFps();
+		if (minFps <= 0)
+		{
+			this.pausedByLowFps = false;
+			return false;
+		}
+		
+		// The game lowers its own limit when the player is AFK, in a menu, or if VSync is on.
+		// That doesn't mean the computer is struggling.
+		Minecraft minecraft = Minecraft.getInstance();
+		double fpsLimit = minecraft.getFramerateLimitTracker().getFramerateLimit();
+		if (minecraft.options.enableVsync().get())
+		{
+			fpsLimit = Math.min(fpsLimit, getRefreshRate(minecraft));
+		}
+		double lowFps = Math.min(minFps, fpsLimit * MAX_PERCENT_OF_FPS_LIMIT);
+		
+		// don't wait if the FPS is only good enough because the player just stopped or zoomed in
+		if (lowFps < this.lastLowFpsLimit)
+		{
+			this.lastLowFpsMs = 0L;
+		}
+		this.lastLowFpsLimit = lowFps;
+		
+		long nowMs = System.currentTimeMillis();
+		if (minecraft.getFps() < lowFps)
+		{
+			this.lastLowFpsMs = nowMs;
+			this.pausedByLowFps = true;
+		}
+		else if (nowMs - this.lastLowFpsMs > FPS_RECOVER_TIME_IN_MS)
+		{
+			this.pausedByLowFps = false;
+		}
+		return this.pausedByLowFps;
+	}
+	
+	@Override
+	public int getMinFps()
+	{
+		Minecraft minecraft = Minecraft.getInstance();
+		boolean standingStill = this.isStandingStill(minecraft);
+		if (CameraZoom.INSTANCE.magnification > CameraZoom.NOT_ZOOMED_MAGNIFICATION)
+		{
+			return Config.Client.SeedTerrain.minFpsZoomed.get();
+		}
+		return standingStill
+			? Config.Client.SeedTerrain.minFpsStandingStill.get()
+			: Config.Client.SeedTerrain.minFps.get();
+	}
+	/** looking around doesn't count as moving */
+	private synchronized boolean isStandingStill(Minecraft minecraft)
+	{
+		Entity camera = minecraft.getCameraEntity();
+		if (camera == null)
+		{
+			return false;
+		}
+		
+		long nowMs = System.currentTimeMillis();
+		double x = camera.getX();
+		double y = camera.getY();
+		double z = camera.getZ();
+		double xDiff = x - this.lastStillX;
+		double yDiff = y - this.lastStillY;
+		double zDiff = z - this.lastStillZ;
+		if ((xDiff * xDiff) + (yDiff * yDiff) + (zDiff * zDiff) > STANDING_STILL_DISTANCE * STANDING_STILL_DISTANCE)
+		{
+			this.lastStillX = x;
+			this.lastStillY = y;
+			this.lastStillZ = z;
+			this.lastMoveMs = nowMs;
+		}
+		return nowMs - this.lastMoveMs > STANDING_STILL_TIME_IN_MS;
+	}
+	
+	private static double getRefreshRate(Minecraft minecraft)
+	{
+		try
+		{
+			Monitor monitor = minecraft.getWindow().findBestMonitor();
+			float refreshRate = (monitor != null) ? monitor.currentMode().getRefreshRate() : 0f;
+			return (refreshRate > 0f) ? refreshRate : Double.MAX_VALUE;
+		}
+		catch (Exception e)
+		{
+			// the monitor may have been disconnected
+			return Double.MAX_VALUE;
+		}
+	}
+	
+	@Override
+	public int getMaxDetailedDistanceInBlocks() { return Config.Client.SeedTerrain.detailedDistanceInChunks.get() * 16; }
+	
+	//endregion
+	
+	
+	
+	//========//
+	// levels //
+	//========//
+	//region
+	
+	@Override
+	@NotNull
+	public synchronized IServerLevelWrapper getOrCreateServerLevel(@NotNull IClientLevelWrapper clientLevelWrapper) throws Exception
+	{
+		long seed = this.findSeed(clientLevelWrapper)
+			.orElseThrow(() -> new IllegalStateException("No matching seed configured."));
+		
+		if (this.ghostServer != null
+			&& this.ghostServer.getSeed() != seed)
+		{
+			this.closeAll();
+		}
+		if (this.ghostServer == null)
+		{
+			this.ghostServer = SeedGhostServer.create(seed);
+		}
+		
+		
+		ServerLevel ghostLevel = this.ghostServer.getOrCreateLevel(getDimension(clientLevelWrapper));
+		
+		// a server with custom world generation could use the same seed with a different height
+		ClientLevel clientLevel = (ClientLevel) clientLevelWrapper.getWrappedMcObject();
+		if (ghostLevel.getMinY() != clientLevel.getMinY()
+			|| ghostLevel.getHeight() != clientLevel.getHeight())
+		{
+			throw new IllegalStateException("The server's world height doesn't match vanilla's, it probably uses custom world generation.");
+		}
+		
+		WorldGenUtil.seedForestChecker = new SeedForests(ghostLevel);
+		return ServerLevelWrapper.getWrapper(ghostLevel);
+	}
+	
+	@Override
+	public synchronized void closeAll()
+	{
+		if (this.ghostServer != null)
+		{
+			WorldGenUtil.seedForestChecker = null;
+			this.ghostServer.closeGhost();
+			this.ghostServer = null;
+		}
+	}
+	
+	//endregion
+	
+}
+
+#endif
