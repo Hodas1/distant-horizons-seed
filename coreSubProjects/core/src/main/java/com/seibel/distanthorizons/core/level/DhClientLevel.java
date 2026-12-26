@@ -20,6 +20,7 @@
 package com.seibel.distanthorizons.core.level;
 
 import com.google.common.cache.CacheBuilder;
+import com.seibel.distanthorizons.core.util.WorldGenUtil;
 import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.config.eventHandlers.IgnoredDimensionCsvHandler;
 import com.seibel.distanthorizons.core.dataObjects.fullData.sources.FullDataSourceV2;
@@ -28,7 +29,9 @@ import com.seibel.distanthorizons.core.enums.MinecraftTextFormat;
 import com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataSourceProviderV2;
 import com.seibel.distanthorizons.core.file.fullDatafile.RemoteFullDataSourceProvider;
 import com.seibel.distanthorizons.core.file.structure.ISaveStructure;
+import com.seibel.distanthorizons.core.generation.SeedWorldGenerator;
 import com.seibel.distanthorizons.core.generation.queues.RemoteWorldRetrievalQueue;
+import com.seibel.distanthorizons.core.generation.queues.WorldGenerationQueue;
 import com.seibel.distanthorizons.core.generation.queues.AbstractLodRequestState;
 import com.seibel.distanthorizons.core.generation.queues.LodRequestModule;
 import com.seibel.distanthorizons.core.logging.DhLogger;
@@ -46,6 +49,7 @@ import com.seibel.distanthorizons.core.util.threading.ThreadPoolUtil;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftClientWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.ILevelWrapper;
+import com.seibel.distanthorizons.core.wrapperInterfaces.worldGeneration.ISeedWorldProvider;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -91,6 +95,16 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 	);
 	
 	public final LodRequestModule lodRequestModule;
+	
+	
+	/** null if the user hasn't configured a seed that matches this level */
+	@Nullable
+	private final ISeedWorldProvider seedWorldProvider;
+	/** set if the local generator couldn't be created, so we don't retry every tick */
+	private volatile boolean seedGenerationFailed = false;
+	/** which kind of generator {@link DhClientLevel#lodRequestModule} is currently running */
+	private volatile boolean seedGeneratorRunning = false;
+	private volatile boolean closed = false;
 	
 	@Nullable
 	private final SyncOnLoadRequestQueue syncOnLoadRequestQueue;
@@ -160,9 +174,21 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 			this.syncOnLoadRequestQueue = null;
 		}
 		
-		this.remoteDataSourceProvider = new RemoteFullDataSourceProvider(this, saveStructure, fullDataSaveDirOverride, this.syncOnLoadRequestQueue, this.networkState);
-		this.lodRequestModule = new LodRequestModule(this,this, this.remoteDataSourceProvider, () -> new LodRequestState(this, networkState));
+		// needs to be done before any LODs are loaded
+		ISeedWorldProvider availableSeedWorldProvider = SingletonInjector.INSTANCE.get(ISeedWorldProvider.class);
+		boolean seedAvailable = availableSeedWorldProvider != null && availableSeedWorldProvider.hasSeedFor(this.levelWrapper);
+		this.seedWorldProvider = seedAvailable ? availableSeedWorldProvider : null;
+		if (seedAvailable)
+		{
+			FullDataSourceV2DTO.keepOldGenerationSteps = true;
+			WorldGenUtil.seedMaxRegenDistanceInBlocks = this.seedWorldProvider.getMaxDetailedDistanceInBlocks();
+			LOGGER.info("A matching seed is configured for ["+this.levelWrapper.getDhIdentifier()+"], unexplored terrain will be generated locally.");
+		}
 		
+		this.remoteDataSourceProvider = new RemoteFullDataSourceProvider(this, saveStructure, fullDataSaveDirOverride, this.syncOnLoadRequestQueue, this.networkState);
+		this.lodRequestModule = new LodRequestModule(this,this, this.remoteDataSourceProvider, this::createLodRequestState);
+		
+		this.remoteDataSourceProvider.setUsingSeedGeneration(this.shouldUseSeedGeneration());
 		this.clientside = new ClientLevelModule(this);
 		this.sessionConfigListener = this.networkState != null
 			? this.networkState.addSessionConfigListener(this.clientside::onGeneratorPlanChanged)
@@ -266,6 +292,31 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 	@Override
 	public boolean shouldDoWorldGen()
 	{
+		if (this.closed)
+		{
+			return false;
+		}
+		
+		boolean useSeedGeneration = this.shouldUseSeedGeneration();
+		this.remoteDataSourceProvider.setUsingSeedGeneration(useSeedGeneration);
+		if (this.lodRequestModule.isWorldGenRunning()
+			&& this.seedGeneratorRunning != useSeedGeneration)
+		{
+			// the server's DH support was detected (or lost) while running,
+			// stop the current generator, the correct one is started next tick
+			return false;
+		}
+		
+		if (useSeedGeneration)
+		{
+			// can be changed in the settings at any time
+			WorldGenUtil.seedMaxRegenDistanceInBlocks = Objects.requireNonNull(this.seedWorldProvider).getMaxDetailedDistanceInBlocks();
+			return Config.Common.WorldGenerator.generatorPlan.get().generationEnabled
+				&& MC_CLIENT.getWrappedClientLevel() == this.levelWrapper
+				&& this.clientside.isRendering();
+		}
+		
+		
 		ClientNetworkState networkState = this.networkState;
 		
 		boolean isClientUsable = false, isAllowedDimension = false;
@@ -292,6 +343,51 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 	// world gen //
 	//===========//
 	//region
+	
+	/** 
+	 * A server that has DH installed knows about everything players built, 
+	 * so it's always preferred over generating the terrain locally. 
+	 */
+	private boolean shouldUseSeedGeneration()
+	{
+		return this.seedWorldProvider != null
+			&& !this.seedGenerationFailed
+			&& (this.networkState == null || !this.networkState.isReady());
+	}
+	
+	/** called on the request module's thread, so it's fine if this is slow */
+	private AbstractLodRequestState createLodRequestState()
+	{
+		if (!this.shouldUseSeedGeneration())
+		{
+			this.seedGeneratorRunning = false;
+			return new LodRequestState(this, this.networkState);
+		}
+		
+		
+		ISeedWorldProvider seedWorldProvider = Objects.requireNonNull(this.seedWorldProvider);
+		try
+		{
+			SeedDhServerLevel seedLevel = new SeedDhServerLevel(this, seedWorldProvider.getOrCreateServerLevel(this.levelWrapper));
+			if (this.closed)
+			{
+				throw new IllegalStateException("The level was closed while its generator was being created.");
+			}
+			
+			SeedLodRequestState state = new SeedLodRequestState(this, seedLevel, seedWorldProvider);
+			this.seedGeneratorRunning = true;
+			return state;
+		}
+		catch (Throwable e)
+		{
+			this.seedGenerationFailed = true;
+			if (!this.closed)
+			{
+				LOGGER.error("Unable to generate terrain from the seed for ["+this.levelWrapper.getDhIdentifier()+"], only explored terrain will be shown. Error: ["+e.getMessage()+"].", e);
+			}
+			throw new IllegalStateException("Seed generation unavailable.", e);
+		}
+	}
 	
 	@Override
 	public void onWorldGenTaskComplete(long pos)
@@ -380,6 +476,14 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 		
 		
 		// world gen
+		if (this.seedWorldProvider != null)
+		{
+			messageList.add("Seed generation: " 
+				+ (this.seedGenerationFailed ? (r+"failed, see log"+cf) 
+				: this.seedGeneratorRunning && this.seedWorldProvider.isPausedByLowFps() ? (y+"paused"+cf+", FPS below "+this.seedWorldProvider.getMinFps())
+				: this.seedGeneratorRunning ? (g+"active"+cf+", max tasks "+this.seedWorldProvider.getMaxConcurrentTasks()) 
+				: "waiting"));
+		}
 		this.lodRequestModule.addDebugMenuStringsToList(messageList);
 		if (this.syncOnLoadRequestQueue != null)
 		{
@@ -406,6 +510,7 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 	@Override
 	public void close()
 	{
+		this.closed = true;
 		if (this.lodRequestModule != null)
 		{
 			this.lodRequestModule.close();
@@ -445,6 +550,12 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 	{
 		LodRequestState(DhClientLevel clientLevel, ClientNetworkState networkState)
 		{ super(clientLevel, new RemoteWorldRetrievalQueue(networkState, clientLevel)); }
+	}
+	
+	private static class SeedLodRequestState extends AbstractLodRequestState
+	{
+		SeedLodRequestState(DhClientLevel clientLevel, SeedDhServerLevel seedLevel, ISeedWorldProvider seedWorldProvider)
+		{ super(clientLevel, new WorldGenerationQueue(new SeedWorldGenerator(seedLevel), seedLevel, seedWorldProvider::getMaxConcurrentTasks)); }
 	}
 	
 	//endregion

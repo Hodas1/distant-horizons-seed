@@ -13,17 +13,20 @@ import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import com.seibel.distanthorizons.core.pos.DhSectionPos;
 import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos;
+import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos2D;
 import com.seibel.distanthorizons.core.render.renderer.DebugWireframeHandler;
 import com.seibel.distanthorizons.core.render.renderer.IDebugRenderable;
 import com.seibel.distanthorizons.core.sql.DbConnectionClosedException;
 import com.seibel.distanthorizons.core.util.ExceptionUtil;
 import com.seibel.distanthorizons.core.util.ThreadUtil;
+import com.seibel.distanthorizons.core.render.CameraZoom;
 import com.seibel.distanthorizons.core.util.WorldGenUtil;
 import com.seibel.distanthorizons.core.util.threading.PriorityTaskPicker;
 import com.seibel.distanthorizons.core.util.threading.ThreadPoolUtil;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftClientWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftSharedWrapper;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongComparator;
 
 import java.awt.*;
 import java.util.HashMap;
@@ -537,7 +540,7 @@ public class FullDataUpdatePropagatorV2 implements IDebugRenderable, AutoCloseab
 				
 				// queue generation tasks until the generator is full, or there are no more tasks to generate
 				boolean taskStarted = true;
-				while (genProvider.canQueueRetrievalNow()
+				while (genProvider.canQueueRegenerationNow()
 					&& taskStarted)
 				{
 					taskStarted = this.queueRegeneration(genProvider, targetBlockPos);
@@ -567,6 +570,13 @@ public class FullDataUpdatePropagatorV2 implements IDebugRenderable, AutoCloseab
 			// no retrieval can be done right now
 			// (generation may be disabled)
 			return false;
+		}
+		
+		if (genProvider.retrieveNearestFirst()
+			&& MC_CLIENT != null
+			&& MC_CLIENT.playerExists())
+		{
+			return this.queueSeedRegeneration(genProvider, retrievalQueue, targetBlockPos);
 		}
 		
 		if (!retrievalQueue.getCanRegenerate())
@@ -622,6 +632,83 @@ public class FullDataUpdatePropagatorV2 implements IDebugRenderable, AutoCloseab
 		// assume at least one task was queued
 		return true;
 	}
+	/**
+	 * Used when terrain is generated from a seed while connected to a server. <br>
+	 * What the player is zoomed at is done first, no matter how far away it is. 
+	 * After that the area around the player, even if the horizon isn't done yet.
+	 */
+	private boolean queueSeedRegeneration(GeneratedFullDataSourceProvider genProvider, IFullDataSourceRetrievalQueue retrievalQueue, DhBlockPos playerBlockPos)
+	{
+		CameraZoom zoom = CameraZoom.INSTANCE.copy();
+		if (zoom.magnification > CameraZoom.NOT_ZOOMED_MAGNIFICATION
+			&& zoom.hasCrosshairTarget)
+		{
+			LongArrayList zoomedPosList = this.provider.repo.getChildPositionsToRegen(
+				(int) zoom.crosshairTargetBlockPosX, (int) zoom.crosshairTargetBlockPosZ,
+				WorldGenUtil.SEED_ZOOM_REGEN_BLOCK_DISTANCE, MAX_SEED_REGEN_TASKS);
+			// only what's inside the zoomed in view
+			zoomedPosList.removeIf((long pos) -> !WorldGenUtil.isPosZoomedAt(pos, playerBlockPos.getX(), playerBlockPos.getZ()));
+			if (this.queueSeedRegenerationTasks(genProvider, zoomedPosList))
+			{
+				// check again next tick, the player may have looked somewhere else
+				return false;
+			}
+		}
+		
+		
+		int maxTaskCount = MAX_SEED_REGEN_TASKS;
+		int maxBlockDistance = WorldGenUtil.getMaxRegenDistanceInBlocks();
+		if (!retrievalQueue.getCanRegenerate())
+		{
+			if (!WorldGenUtil.seedNearbyFilled)
+			{
+				return false;
+			}
+			
+			maxBlockDistance = (maxBlockDistance < 0)
+				? WorldGenUtil.SEED_NEARBY_REGEN_BLOCK_DISTANCE
+				: Math.min(maxBlockDistance, WorldGenUtil.SEED_NEARBY_REGEN_BLOCK_DISTANCE);
+			
+			// nearby tasks always go first, leave some of the threads for the horizon
+			maxTaskCount = Math.max(Config.Client.SeedTerrain.maxTasks.get() / 2, 1) - this.generatingPosSet.size();
+			if (maxTaskCount <= 0)
+			{
+				return false;
+			}
+		}
+		
+		LongArrayList nearbyPosList = this.provider.repo.getChildPositionsToRegen(
+			playerBlockPos.getX(), playerBlockPos.getZ(),
+			maxBlockDistance, MAX_SEED_REGEN_TASKS * 6);
+		// forests that are slightly farther away go first
+		DhBlockPos2D playerBlockPos2D = new DhBlockPos2D(playerBlockPos.getX(), playerBlockPos.getZ());
+		nearbyPosList.sort((LongComparator) (long posA, long posB) -> Integer.compare(
+			WorldGenUtil.getNearestFirstPriority(posA, playerBlockPos2D, null),
+			WorldGenUtil.getNearestFirstPriority(posB, playerBlockPos2D, null)));
+		// otherwise tasks that are already running would use up the limit
+		nearbyPosList.removeIf((long pos) -> this.generatingPosSet.contains(pos));
+		if (nearbyPosList.size() > maxTaskCount)
+		{
+			nearbyPosList.size(maxTaskCount);
+		}
+		this.queueSeedRegenerationTasks(genProvider, nearbyPosList);
+		// a few tasks per tick are enough, this way the closest ones are always picked 
+		return false;
+	}
+	/** a long queue would have to be emptied before the generator could react to the player moving */
+	private static final int MAX_SEED_REGEN_TASKS = 16;
+	/** @return true if there was anything to queue */
+	private boolean queueSeedRegenerationTasks(GeneratedFullDataSourceProvider genProvider, LongArrayList posList)
+	{
+		for (int i = 0; i < posList.size(); i++)
+		{
+			if (!this.tryQueueWorldGenTask(genProvider, posList.getLong(i)))
+			{
+				break;
+			}
+		}
+		return !posList.isEmpty();
+	}
 	/** 
 	 * @return true if we should continue looking for tasks, 
 	 *          false if there's a critical issue and we should stop 
@@ -629,7 +716,7 @@ public class FullDataUpdatePropagatorV2 implements IDebugRenderable, AutoCloseab
 	private boolean tryQueueWorldGenTask(GeneratedFullDataSourceProvider genProvider, long updatePos)
 	{
 		// also handles task count limiting
-		if (!this.provider.canQueueRetrievalNow())
+		if (!genProvider.canQueueRegenerationNow())
 		{
 			return false;
 		}

@@ -1,0 +1,55 @@
+/*
+ *    This file is part of a modified build of the Distant Horizons mod
+ *    licensed under the GNU LGPL v3 License.
+ *
+ *    Distant Horizons: Copyright (C) 2020 James Seibel
+ *    Seed generation for multiplayer: added 2026-12, not part of the official mod.
+ *
+ *    This program is free software: you can redistribute it and/or modify
+ *    it under the terms of the GNU Lesser General Public License as published by
+ *    the Free Software Foundation, version 3.
+ *
+ *    This program is distributed in the hope that it will be useful,
+ *    but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *    GNU Lesser General Public License for more details.
+ */
+
+package com.seibel.distanthorizons.core.wrapperInterfaces.worldGeneration;
+
+import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
+import com.seibel.distanthorizons.core.wrapperInterfaces.world.IServerLevelWrapper;
+import com.seibel.distanthorizons.coreapi.interfaces.dependencyInjection.IBindable;
+import org.jetbrains.annotations.NotNull;
+
+/**
+ * Provides hidden server levels that use the same seed as the multiplayer
+ * server the player is connected to, so terrain the server hasn't
+ * sent yet can be generated locally.
+ */
+public interface ISeedWorldProvider extends IBindable
+{
+	/** @return true if the user configured a seed and that seed matches the one used by the given level */
+	boolean hasSeedFor(@NotNull IClientLevelWrapper clientLevelWrapper);
+	
+	/**
+	 * Creating the first level is slow, never call this on the render thread.
+	 *
+	 * @throws Exception if the level couldn't be created or doesn't match the client's level
+	 */
+	@NotNull
+	IServerLevelWrapper getOrCreateServerLevel(@NotNull IClientLevelWrapper clientLevelWrapper) throws Exception;
+	
+	/** @return how many generation tasks may run at once right now, 0 if nothing should be generated */
+	int getMaxConcurrentTasks();
+	/** @return true if the FPS is too low to generate anything */
+	boolean isPausedByLowFps();
+	/** @return the FPS needed to generate terrain, depends on what the player is doing, 0 if any FPS is enough */
+	int getMinFps();
+	/** farther away only rough terrain is generated, -1 for no limit */
+	int getMaxDetailedDistanceInBlocks();
+	
+	/** Frees everything, does nothing if no level was created. */
+	void closeAll();
+	
+}

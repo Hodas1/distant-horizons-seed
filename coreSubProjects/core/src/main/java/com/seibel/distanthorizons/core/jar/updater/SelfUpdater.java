@@ -75,6 +75,14 @@ public class SelfUpdater
 	 */
 	public static boolean onStart()
 	{
+		// This is a modified build, an official update would silently replace it
+		// and remove the seed generation.
+		if (ModInfo.IS_SEED_BUILD)
+		{
+			LOGGER.info("Distant Horizons auto update disabled, this is a modified build ("+ModInfo.VERSION+").");
+			return false;
+		}
+		
 		if (!Config.Client.Advanced.AutoUpdater.enableAutoUpdater.get())
 		{
 			LOGGER.info("Distant Horizons auto update disabled.");

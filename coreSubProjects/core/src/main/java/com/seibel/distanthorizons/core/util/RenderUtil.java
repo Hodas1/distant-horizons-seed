@@ -33,6 +33,8 @@ import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftRen
 import com.seibel.distanthorizons.core.wrapperInterfaces.modAccessor.IIrisAccessor;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.AbstractDhApiRenderDefinition;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
+import com.seibel.distanthorizons.core.render.RenderThreadTaskHandler;
+import com.seibel.distanthorizons.core.util.math.DhVec3d;
 import com.seibel.distanthorizons.coreapi.util.MathUtil;
 
 /**
@@ -128,7 +130,90 @@ public class RenderUtil
 	//=================//
 	//region
 	
+	/** 
+	 * Everything closer than this is hidden since Minecraft's own chunks should be there. <br>
+	 * Not the same as the clip plane so the two never touch, that would look bad.
+	 */
+	public static float getNearDiscardDistanceInBlocks()
+	{ return Math.min(getNearClipPlaneIgnoringMissingChunks() + NEAR_DISCARD_PADDING, getMissingChunkDiscardLimit()); }
+	private static final float NEAR_DISCARD_PADDING = 16f;
+	
 	public static float getNearClipPlaneInBlocks()
+	{
+		float nearClipPlane = getNearClipPlaneIgnoringMissingChunks();
+		float limit = getMissingChunkDiscardLimit();
+		// always slightly closer than the discard distance
+		return (limit < nearClipPlane + NEAR_DISCARD_PADDING)
+			? Math.min(nearClipPlane, Math.max(limit * 0.5f, 0.5f))
+			: nearClipPlane;
+	}
+	
+	
+	
+	/** how quickly distant terrain is hidden after the real chunks have loaded, they still need some time to be drawn */
+	private static final float LIMIT_GROW_SPEED_IN_BLOCKS_PER_SEC = 20f;
+	private static final long LIMIT_UPDATE_INTERVAL_IN_NS = 50_000_000L;
+	/** Minecraft doesn't draw a chunk until its neighbors have loaded */
+	private static final int UNDRAWN_CHUNK_BORDER_IN_BLOCKS = LodUtil.CHUNK_WIDTH;
+	/** the terrain is fully visible at this multiple of the discard distance, needs to match the terrain shaders */
+	private static final float DISCARD_FADE_MULTIPLIER = 1.5f;
+	
+	private static volatile float missingChunkDiscardLimit = Float.MAX_VALUE;
+	private static long lastLimitUpdateNs = 0L;
+	
+	/** 
+	 * Distant terrain normally disappears at a fixed distance around the player,
+	 * which leaves a hole if the server hasn't sent the chunks that should replace it.
+	 * 
+	 * @return how far terrain can be hidden without showing a hole 
+	 */
+	private static float getMissingChunkDiscardLimit()
+	{
+		if (!Config.Client.SeedTerrain.keepTerrainUntilChunksLoad.get())
+		{
+			return Float.MAX_VALUE;
+		}
+		
+		// chunks can only be checked on the render thread
+		long nowNs = System.nanoTime();
+		if (nowNs - lastLimitUpdateNs < LIMIT_UPDATE_INTERVAL_IN_NS
+			|| !RenderThreadTaskHandler.INSTANCE.isCurrentThread())
+		{
+			return missingChunkDiscardLimit;
+		}
+		float secondsSinceUpdate = Math.min((nowNs - lastLimitUpdateNs) / 1_000_000_000f, 1f);
+		lastLimitUpdateNs = nowNs;
+		
+		
+		int tolerance = Config.Client.SeedTerrain.approachToleranceInBlocks.get();
+		float normalDistance = getNearClipPlaneIgnoringMissingChunks() + NEAR_DISCARD_PADDING;
+		// no need to look for chunks that are too far away to change anything
+		int chunkRadius = (int) Math.ceil(((normalDistance * DISCARD_FADE_MULTIPLIER) + UNDRAWN_CHUNK_BORDER_IN_BLOCKS + tolerance) / LodUtil.CHUNK_WIDTH);
+		chunkRadius = Math.min(chunkRadius, MC_RENDER.getRenderDistance());
+		
+		DhVec3d cameraPos = MC_RENDER.getCameraExactPosition();
+		double unloadedDistance = MC_RENDER.getDistanceToClosestUnloadedChunk(cameraPos.x, cameraPos.z, chunkRadius);
+		if (unloadedDistance == Double.MAX_VALUE)
+		{
+			// everything is loaded, slowly go back to normal
+			float limit = missingChunkDiscardLimit;
+			missingChunkDiscardLimit = (limit >= normalDistance)
+				? Float.MAX_VALUE
+				: limit + (LIMIT_GROW_SPEED_IN_BLOCKS_PER_SEC * secondsSinceUpdate);
+			return missingChunkDiscardLimit;
+		}
+		
+		float target = (float) Math.max((unloadedDistance - UNDRAWN_CHUNK_BORDER_IN_BLOCKS - tolerance) / DISCARD_FADE_MULTIPLIER, 1.0);
+		float limit = Math.min(missingChunkDiscardLimit, normalDistance);
+		// show missing terrain at once, but take time to hide it
+		missingChunkDiscardLimit = Math.min(target, limit + (LIMIT_GROW_SPEED_IN_BLOCKS_PER_SEC * secondsSinceUpdate));
+		return missingChunkDiscardLimit;
+	}
+	
+	
+	
+	/** Assumes the real chunks around the player are always loaded */
+	public static float getNearClipPlaneIgnoringMissingChunks()
 	{
 		float overdraw = Config.Client.Advanced.Graphics.Culling.overdrawPrevention.get();
 		if (overdraw < 0)

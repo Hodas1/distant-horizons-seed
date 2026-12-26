@@ -21,6 +21,7 @@ package com.seibel.distanthorizons.core.world;
 
 import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiLevelLoadEvent;
 import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiLevelUnloadEvent;
+import com.seibel.distanthorizons.core.util.WorldGenUtil;
 import com.seibel.distanthorizons.core.api.internal.ClientApi;
 import com.seibel.distanthorizons.core.api.internal.ClientPluginChannelApi;
 import com.seibel.distanthorizons.core.enums.MinecraftTextFormat;
@@ -32,6 +33,9 @@ import com.seibel.distanthorizons.core.multiplayer.client.ClientNetworkState;
 import com.seibel.distanthorizons.core.util.TimerUtil;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.ILevelWrapper;
+import com.seibel.distanthorizons.core.wrapperInterfaces.worldGeneration.ISeedWorldProvider;
+import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
+import com.seibel.distanthorizons.core.sql.dto.FullDataSourceV2DTO;
 import com.seibel.distanthorizons.coreapi.DependencyInjection.ApiEventInjector;
 import org.jetbrains.annotations.NotNull;
 
@@ -292,6 +296,15 @@ public class DhClientWorld extends AbstractDhWorld implements IDhClientWorld
 		this.clientLevelWrapperSetByDhId.clear();
 		this.levelInitRequestedClientLevels.clear();
 		this.clientTickTimer.cancel();
+		
+		ISeedWorldProvider seedWorldProvider = SingletonInjector.INSTANCE.get(ISeedWorldProvider.class);
+		if (seedWorldProvider != null)
+		{
+			seedWorldProvider.closeAll();
+		}
+		FullDataSourceV2DTO.keepOldGenerationSteps = false;
+		WorldGenUtil.seedMaxRegenDistanceInBlocks = -1;
+		
 		LOGGER.info("Closed DhWorld of type [" + this.environment + "].");
 	}
 	

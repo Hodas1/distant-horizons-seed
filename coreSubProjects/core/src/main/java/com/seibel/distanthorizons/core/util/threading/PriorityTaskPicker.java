@@ -49,6 +49,8 @@ public class PriorityTaskPicker
 	
 	/** Lock to ensure task picking logic is thread-safe */
 	private final ReentrantLock taskPickerLock = new ReentrantLock();
+	/** true if tasks were added while another thread was already picking tasks */
+	private final AtomicBoolean recheckRequestedRef = new AtomicBoolean(false);
 	/** Tracks the number of active threads */
 	private final AtomicInteger occupiedThreadsRef = new AtomicInteger(0);
 	
@@ -78,6 +80,22 @@ public class PriorityTaskPicker
 	
 	private void startNextTask(boolean waitForLock)
 	{
+		// If another thread is already picking tasks it may have already gone past
+		// the executor our task was added to. Leave a note so that thread checks again,
+		// otherwise the task would be forgotten until something else is queued.
+		this.recheckRequestedRef.set(true);
+		while (this.recheckRequestedRef.get())
+		{
+			if (!this.tryPickTasks(waitForLock))
+			{
+				// the thread holding the lock will see the note after it's done
+				return;
+			}
+		}
+	}
+	/** @return false if another thread is already picking tasks */
+	private boolean tryPickTasks(boolean waitForLock)
+	{
 		// only let one thread start the next task to prevent concurrency errors
 		if (waitForLock)
 		{
@@ -91,13 +109,16 @@ public class PriorityTaskPicker
 			// task since that means someone else is already working on it
 			if (!this.taskPickerLock.tryLock())
 			{
-				return;
+				return false;
 			}
 		}
 		
 		
 		try
 		{
+			// needs to be cleared before looking at the queues so no request is missed
+			this.recheckRequestedRef.set(false);
+			
 			boolean executorPaused = false;
 			
 			// fill up executors that have run for less time first,
@@ -172,6 +193,8 @@ public class PriorityTaskPicker
 		{
 			this.taskPickerLock.unlock();
 		}
+		
+		return true;
 	}
 	private Iterator<Executor> getExecutorIteratorSortedByShortestTotalRunTime()
 	{

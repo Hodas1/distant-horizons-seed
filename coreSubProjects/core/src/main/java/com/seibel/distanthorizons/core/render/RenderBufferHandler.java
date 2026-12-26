@@ -252,6 +252,12 @@ public class RenderBufferHandler implements AutoCloseable
 		
 		// setup iterator with culling frustum
 		this.lodQuadTree.populateListWithEnabledRenderSections(this.tempProcessNodeList);
+		if (!isShadowPass)
+		{
+			TerrainEdgeTracker.INSTANCE.update(
+				renderParams.clientLevelWrapper, this.tempProcessNodeList,
+				renderParams.exactCameraPosition.x, renderParams.exactCameraPosition.z);
+		}
 		for (LodRenderSection renderSection : this.tempProcessNodeList)
 		{
 			if (renderSection == null)

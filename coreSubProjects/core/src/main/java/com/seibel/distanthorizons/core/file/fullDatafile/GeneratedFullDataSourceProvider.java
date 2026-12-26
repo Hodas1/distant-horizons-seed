@@ -243,6 +243,8 @@ public class GeneratedFullDataSourceProvider extends FullDataSourceProviderV2 im
 	
 	@Override
 	public boolean canQueueRetrievalNow() { return this.canQueueRetrievalNow(false); }
+	/** same as {@link GeneratedFullDataSourceProvider#canQueueRetrievalNow()} but for replacing rough terrain with detailed terrain */
+	public boolean canQueueRegenerationNow() { return this.canQueueRetrievalNow(); }
 	public boolean canQueueRetrievalNow(boolean pruneWaitingTasksAboveLimit)
 	{
 		if (!super.canQueueRetrievalNow())
@@ -345,7 +347,7 @@ public class GeneratedFullDataSourceProvider extends FullDataSourceProviderV2 im
 	
 	
 	/** The step every column at this position needs to reach */
-	private EDhApiWorldGenerationStep getRequiredWorldGenStep(long pos)
+	protected EDhApiWorldGenerationStep getRequiredWorldGenStep(long pos)
 	{
 		EDhApiGeneratorPlan genPlan = this.getGeneratorPlan();
 		if (genPlan == EDhApiGeneratorPlan.SURFACE_ONLY)

@@ -10,9 +10,12 @@
     "server.MixinTracingExecutor",
     "server.MixinUtilBackgroundThread", 
     "server.MixinLevelTicks",
-    "server.MixinServerLevelStructureManager"
+    "server.MixinServerLevelStructureManager",
+    "server.MixinStructureTemplatePalette"
   ],
   "client": [
+    "client.MixinCameraZoom",
+    "client.MixinMouseZoom",
     "client.MixinClientLevel",
     "client.MixinClientPacketListener",
     "client.MixinDebugScreenOverlay",

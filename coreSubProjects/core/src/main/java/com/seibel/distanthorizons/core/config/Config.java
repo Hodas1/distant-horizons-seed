@@ -90,6 +90,8 @@ public class Config
 		
 		public static ConfigUiLinkedEntry quickLodCloudRendering = new ConfigUiLinkedEntry(Advanced.Graphics.GenericRendering.enableCloudRendering);
 		
+		public static ConfigCategory seedTerrain = new ConfigCategory.Builder().set(SeedTerrain.class).build();
+		
 		public static ConfigEntry<Boolean> showDhOptionsButtonInMinecraftUi = new ConfigEntry.Builder<Boolean>()
 			.set(true)
 			.setAppearance(EConfigEntryAppearance.ONLY_IN_FILE)
@@ -99,6 +101,122 @@ public class Config
 		
 		
 		public static ConfigCategory advanced = new ConfigCategory.Builder().set(Advanced.class).build();
+		
+		
+		
+		/** not part of the official mod */
+		public static class SeedTerrain
+		{
+			public static ConfigUIComment seedTerrainHeader = new ConfigUIComment.Builder().setParentConfigClass(SeedTerrain.class).build();
+			
+			public static ConfigEntry<Integer> maxDistanceInChunks = new ConfigEntry.Builder<Integer>()
+				.setMinDefaultMax(8, 1000, 4096)
+				.comment(""
+					+ "How far away terrain is generated from the seed, in chunks. \n"
+					+ "Terrain that was already generated farther away stays visible. \n"
+					+ "Can't go past the LOD render distance. \n"
+					+ "")
+				.build();
+			
+			public static ConfigEntry<Integer> detailedDistanceInChunks = new ConfigEntry.Builder<Integer>()
+				.setMinDefaultMax(0, 64, 4096)
+				.comment(""
+					+ "Up to this distance terrain is fully generated, with the real shape of trees and structures. \n"
+					+ "Farther away they are simplified. \n"
+					+ "Higher uses more CPU and disk space. \n"
+					+ "")
+				.build();
+			
+			public static ConfigEntry<Boolean> farTrees = new ConfigEntry.Builder<Boolean>()
+				.set(false)
+				.comment(""
+					+ "Shows simplified, blocky trees past the detailed distance. \n"
+					+ "If disabled there are only trees where the terrain is fully detailed. \n"
+					+ "Only changes terrain that is generated from now on. \n"
+					+ "")
+				.build();
+			
+			public static ConfigEntry<Boolean> farStructures = new ConfigEntry.Builder<Boolean>()
+				.set(true)
+				.comment(""
+					+ "Shows simplified villages, temples, outposts, etc. past the detailed distance. \n"
+					+ "Only changes terrain that is generated from now on. \n"
+					+ "")
+				.build();
+			
+			public static ConfigUISpacer performanceSpacer = new ConfigUISpacer.Builder().build();
+			
+			public static ConfigEntry<Integer> minFps = new ConfigEntry.Builder<Integer>()
+				.setMinDefaultMax(0, 70, 500)
+				.comment(""
+					+ "Below this FPS no terrain is generated from the seed while you are moving, \n"
+					+ "it continues once the FPS recovers. \n"
+					+ "Terrain that was already generated stays visible. \n"
+					+ "0 = never stop. \n"
+					+ "\n"
+					+ "If the game itself limits the FPS below this number (VSync, max framerate, AFK) \n"
+					+ "90% of that limit is used instead. \n"
+					+ "")
+				.build();
+			
+			public static ConfigEntry<Integer> minFpsStandingStill = new ConfigEntry.Builder<Integer>()
+				.setMinDefaultMax(0, 40, 500)
+				.comment(""
+					+ "Used instead of the normal minimum FPS while you are standing still. \n"
+					+ "0 = never stop. \n"
+					+ "")
+				.build();
+			
+			public static ConfigEntry<Integer> minFpsZoomed = new ConfigEntry.Builder<Integer>()
+				.setMinDefaultMax(0, 30, 500)
+				.comment(""
+					+ "Used instead of the normal minimum FPS while you are zoomed in. \n"
+					+ "0 = never stop. \n"
+					+ "")
+				.build();
+			
+			public static ConfigEntry<Integer> maxTasks = new ConfigEntry.Builder<Integer>()
+				.setMinDefaultMax(1, Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 4)), 64)
+				.comment(""
+					+ "How many areas can be generated at the same time. \n"
+					+ "Higher fills the horizon faster but uses more CPU. \n"
+					+ "")
+				.build();
+			
+			public static ConfigUISpacer displaySpacer = new ConfigUISpacer.Builder().build();
+			
+			public static ConfigEntry<Boolean> keepTerrainUntilChunksLoad = new ConfigEntry.Builder<Boolean>()
+				.set(true)
+				.comment(""
+					+ "Keeps showing the distant terrain around you until the real chunks have loaded. \n"
+					+ "")
+				.build();
+			
+			public static ConfigEntry<Integer> approachToleranceInBlocks = new ConfigEntry.Builder<Integer>()
+				.setMinDefaultMax(0, 16, 128)
+				.comment(""
+					+ "How many extra blocks of distant terrain are kept in front of chunks that are still loading. \n"
+					+ "")
+				.build();
+			
+			public static ConfigEntry<Boolean> fadeTerrainEdge = new ConfigEntry.Builder<Boolean>()
+				.set(true)
+				.comment(""
+					+ "Fades the terrain into the sky where it ends, instead of showing a square edge. \n"
+					+ "")
+				.build();
+			
+			public static ConfigUISpacer zoomSpacer = new ConfigUISpacer.Builder().build();
+			
+			public static ConfigEntry<Double> zoomMagnification = new ConfigEntry.Builder<Double>()
+				.setMinDefaultMax(1.5, 4.0, 50.0)
+				.comment(""
+					+ "How many times closer things look while the zoom key is held. \n"
+					+ "The key can be changed in Minecraft's Controls menu. \n"
+					+ "")
+				.build();
+			
+		}
 		
 		
 		

@@ -694,10 +694,17 @@ public class FullDataSourceV2DTO
 			throw new DataCorruptedException(e);
 		}
 	}
+	/**
+	 * When LODs are generated from a seed old columns have to keep their step,
+	 * they came from the real server and would otherwise be replaced by generated terrain.
+	 */
+	public static volatile boolean keepOldGenerationSteps = false;
+	
 	/** Columns built before block models get generated again */
 	public static void convertOldGenerationSteps(ByteArrayList columnGenerationSteps, byte dataFormatVersion)
 	{
-		if (dataFormatVersion >= DATA_FORMAT.V3_LATEST)
+		if (dataFormatVersion >= DATA_FORMAT.V3_LATEST
+			|| keepOldGenerationSteps)
 		{
 			return;
 		}

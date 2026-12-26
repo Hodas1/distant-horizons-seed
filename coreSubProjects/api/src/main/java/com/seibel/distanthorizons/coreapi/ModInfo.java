@@ -43,7 +43,9 @@ public final class ModInfo
 	public static final String NAME = "DistantHorizons";
 	/** Human-readable version of NAME */
 	public static final String READABLE_NAME = "Distant Horizons";
-	public static final String VERSION = "3.4.2-dev";
+	public static final String VERSION = "3.4.2-seed";
+	/** true for this modified build, which can generate LODs from a seed when connected to a server */
+	public static final boolean IS_SEED_BUILD = VERSION.toLowerCase().contains("seed");
 	/** Returns true if the current build is an unstable developer build, false otherwise. */
 	public static final boolean IS_DEV_BUILD = VERSION.toLowerCase().contains("dev");
 	

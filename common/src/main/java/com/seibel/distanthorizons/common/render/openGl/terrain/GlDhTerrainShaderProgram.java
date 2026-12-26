@@ -344,12 +344,9 @@ public class GlDhTerrainShaderProgram extends GlShaderProgram implements IDhApiS
 		this.setUniform(this.uIsWhiteWorld, Config.Client.Advanced.Debugging.enableWhiteWorld.get());
 		
 		// Clip Uniform
-		float dhNearClipDistance = RenderUtil.getNearClipPlaneInBlocks();
-		if (!Config.Client.Advanced.Debugging.lodOnlyMode.get())
-		{
-			// this added value prevents the near clip plane and discard circle from touching, which looks bad
-			dhNearClipDistance += 16f;
-		}
+		float dhNearClipDistance = Config.Client.Advanced.Debugging.lodOnlyMode.get()
+			? RenderUtil.getNearClipPlaneInBlocks()
+			: RenderUtil.getNearDiscardDistanceInBlocks();
 		this.setUniform(this.uClipDistance, dhNearClipDistance);
 	}
 	

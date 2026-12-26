@@ -512,6 +512,38 @@ public class MinecraftRenderWrapper implements IMinecraftRenderWrapper
 		#endif
 	}
 	
+	#if MC_VER >= MC_26_3_0
+	@Override
+	public double getDistanceToClosestUnloadedChunk(double blockX, double blockZ, int chunkRadius)
+	{
+		net.minecraft.client.multiplayer.ClientLevel level = MC.level;
+		if (level == null)
+		{
+			return Double.MAX_VALUE;
+		}
+		
+		int centerChunkX = net.minecraft.util.Mth.floor(blockX) >> 4;
+		int centerChunkZ = net.minecraft.util.Mth.floor(blockZ) >> 4;
+		double closestSquared = Double.MAX_VALUE;
+		for (int chunkX = centerChunkX - chunkRadius; chunkX <= centerChunkX + chunkRadius; chunkX++)
+		{
+			// distance to the chunk's closest edge
+			double xDist = Math.max(Math.max((chunkX * 16) - blockX, blockX - ((chunkX * 16) + 16)), 0);
+			for (int chunkZ = centerChunkZ - chunkRadius; chunkZ <= centerChunkZ + chunkRadius; chunkZ++)
+			{
+				double zDist = Math.max(Math.max((chunkZ * 16) - blockZ, blockZ - ((chunkZ * 16) + 16)), 0);
+				double distSquared = (xDist * xDist) + (zDist * zDist);
+				if (distSquared < closestSquared
+					&& !level.getChunkSource().hasChunk(chunkX, chunkZ))
+				{
+					closestSquared = distSquared;
+				}
+			}
+		}
+		return (closestSquared == Double.MAX_VALUE) ? Double.MAX_VALUE : Math.sqrt(closestSquared);
+	}
+	#endif
+	
 	/** Measured in degrees */
 	@Override
 	public double getFovSetting()

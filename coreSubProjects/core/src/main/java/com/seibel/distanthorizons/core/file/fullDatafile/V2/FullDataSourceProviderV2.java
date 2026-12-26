@@ -412,6 +412,13 @@ public class FullDataSourceProviderV2 implements IDebugRenderable, AutoCloseable
 		return !this.dataMigratorV1.migrationThreadRunning.get();
 	}
 
+	/** 
+	 * If true low-detail sections up to the horizon are retrieved together with the closest sections,
+	 * and high-detail sections farther away are done afterwards.
+	 * @see WorldGenUtil#getNearestFirstPriority 
+	 */
+	public boolean retrieveNearestFirst() { return false; }
+	
 	/** Checks bounds before submitting a missing section to the retrieval queue. */
 	public boolean isRetrievalAllowed(long pos)
 	{

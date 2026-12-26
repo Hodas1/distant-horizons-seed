@@ -1,117 +1,63 @@
-# <img src="https://gitlab.com/distant-horizons-team/distant-horizons-core/-/raw/main/_Misc%20Files/logo%20files/new/SVG/Distant-Horizons.svg" height="128px"> 
-_See farther without turning your game into a slide show._
+# Distant Horizons – Seed Edition (unofficial)
 
-<br>
+An unofficial, modified build of [Distant Horizons](https://gitlab.com/distant-horizons-team/distant-horizons) that shows terrain you haven't explored yet on multiplayer servers, by generating it on your own computer from the world seed.
 
-# What is Distant Horizons?
+> **Made with AI.** All changes in this repository compared to the original mod were written by AI (Claude, using Claude Code), based on requests from the repository owner.
+> The original Distant Horizons mod was made by James Seibel and the Distant Horizons team, not by AI as part of this project.
 
-Distant Horizons is a mod which implements a [Level of Detail](https://en.wikipedia.org/wiki/Level_of_detail_(computer_graphics)) system to Minecraft.\
-This allows for far greater render distances without harming performance by gradually lowering the quality of distant terrain.
+This project isn't affiliated with or supported by the Distant Horizons team. Please don't report problems with this build to them.
 
-Below is a video demonstrating the system:
+## What's different
 
-<a href="https://youtu.be/SxQdbtjGEsc" target="_blank">![Distant Horizons - Alpha 2.0](https://i.ytimg.com/vi/SxQdbtjGEsc/hqdefault.jpg)</a>
+- **Seed terrain on multiplayer.** The server doesn't need any mod. Real chunks always replace generated ones.
+- **Closest and visible terrain first.** A quick rough layer is generated first, then the area around you gets full detail, starting with forests.
+- **Villages and trees.** Full detail nearby, simplified buildings farther away. Simplified distant trees are optional and off by default.
+- **No holes while moving.** Distant terrain stays visible until the real chunks have loaded.
+- **Soft, rounded terrain edge** that fades into the sky where the generated terrain ends.
+- **FPS limits.** Generation pauses below 70 FPS while moving, 40 while standing still and 30 while zoomed in. All three can be changed.
+- **Zoom key** (hold <kbd>C</kbd> by default) with adjustable strength. The zoomed area is generated in more detail.
+- **Up to 1000 chunks and more.** 1000 chunks were tested, this costs a noticeable amount of FPS.
 
-## Translations
+## Requirements
 
-[![Crowdin](https://badges.crowdin.net/distant-horizons/localized.svg)](https://crowdin.com/project/distant-horizons)\
-Crowdin Project: [Distant Horizons](https://crowdin.com/project/distant-horizons)\
-Guidelines: [translations.md](translations.md)
-<br>
+- Minecraft Java Edition **26.3** with Fabric Loader and Fabric API
 
-## Source Code Installation
+Only this version and loader were built and tested. The source still contains the original code for other versions and loaders, but the new features are only written for Minecraft 26.3 on Fabric.
 
-### Prerequisites
+## Installation
 
-* A Java Development Kit (JDK) for Java 25 (recommended) or newer. <br>
-  Visit https://www.oracle.com/java/technologies/downloads/ for installers.
-* Git or someway to clone git projects. <br> 
-  Visit https://git-scm.com/ for installers.
-* (Not required) Any Java IDE with plugins that support Manifold, for example IntelliJ IDEA.
+1. Back up `config/DistantHorizons.toml` and the `Distant_Horizons_server_data` folder in your `.minecraft` folder.
+2. Remove any other Distant Horizons jar from the `mods` folder.
+3. Put the jar from this repository's **Releases** page in the `mods` folder.
+4. Join a server once. This creates `config/DistantHorizons-seeds.txt`.
+5. Write the server's world seed in that file, one seed per line, and join again.
 
-**If using IntelliJ:**
-1. Install the Manifold plugin
-   - https://plugins.jetbrains.com/plugin/10057-manifold-ij
-2. Open IDEA and import the build.gradle
-3. Refresh the Gradle project in IDEA if required
+Servers send a hash of their seed to every client. Terrain is only generated if it matches a seed in the file, so a wrong seed never shows wrong terrain.
 
-<br>
+Seed terrain isn't used if the server has Distant Horizons itself, and it can't match servers with custom world generation.
 
-## Switching Versions
+**Only use this where it's allowed.** Seeing unexplored terrain can count as cheating on some servers.
 
-To switch between different Minecraft versions, change `mcVer=1.?` in the `gradle.properties` file.
+## Settings
 
-If running in an IDE, to ensure the IDE noticed the version change, run any gradle command to refresh gradle.\
-In IntelliJ, you will also need to do a gradle sync if it didn't happen automatically.
+Everything is in **Options → Distant Horizons → Seed Terrain & Zoom**. The zoom key can be changed in Minecraft's **Controls** menu.
 
-<br>
+To see farther than 256 chunks, also raise **LOD Chunk Render Distance Radius** in the main Distant Horizons menu.
 
-## Compiling
+## Building
 
-Prerequisites:
-- JDK 25 or newer
+Needs a Java Development Kit (JDK) 25 or newer.
 
-From the command line:
-1. `git clone --recurse-submodules https://gitlab.com/distant-horizons-team/distant-horizons.git`
-2. `cd distant-horizons`
-3. `./gradlew assemble`
-5. The compiled jar file will be in the folder `\build\libs`
+```
+./gradlew -PmcVer=26.3.0 :fabric:assemble
+```
 
-From the File Explorer:
-1. Download and extract the project zip
-2. Download the core from https://gitlab.com/distant-horizons-team/distant-horizons-core and extract into a folder called `coreSubProjects`
-3. Open command prompt/terminal in the project folder
-4. Run the commands: `./gradlew assemble`
-6. The compiled jar file will be in the folder `\build\libs`
+The jar will be in `fabric/build/libs`.
 
->Note: You can add the argument `-PmcVer=?` to tell gradle to build a selected MC version instead of having to modify the `gradle.properties` file.\
-> For example: `./gradlew assemble -PmcVer=1.18.2`
+The first commit is the unmodified Distant Horizons source (3.4.2-dev), the second one contains all changes. The original readme is in [Readme-original.md](Readme-original.md).
 
-<br>
+## License
 
-## Other commands
+Distant Horizons is Copyright (C) 2020 James Seibel and licensed under the [GNU LGPL v3](LICENSE.LESSER.txt) (which extends the [GNU GPL v3](LICENSE.txt)). This modified version uses the same license. It was modified in December 2026.
 
-Run the standalone jar: `./gradlew run` <br>
-Build the standalone jar: `./gradlew core:build` <br>
-Only build Fabric: `./gradlew fabric:assemble` or `./gradlew fabric:build` <br>
-Only build Forge: `./gradlew forge:assemble` or `./gradlew forge:build` <br>
-Run the Fabric client (for debugging): `./gradlew fabric:runClient` <br>
-Run the Forge client (for debugging): `./gradlew forge:runClient` <br>
-Delete all compiled code: `./gradlew clean` <br>
-Refresh local dependencies: `./gradlew --refresh-dependencies`
-
-To build all versions: `./buildAll`
-
-<br>
-
-## Open Source Libraries
-
-Forgix (To merge multiple mod versions into one jar) [_Formerly_ [_DHJarMerger_](https://github.com/Ran-helo/DHJarMerger)]\
-https://github.com/PacifistMC/Forgix
-
-LZ4 for Java (data compression)\
-https://github.com/lz4/lz4-java
-
-NightConfig for JSON & TOML (config handling)\
-https://github.com/TheElectronWill/night-config
-
-SVG Salamander for SVG support (not being used atm)\
-https://github.com/blackears/svgSalamander
-
-sqlite-jdbc\
-https://github.com/xerial/sqlite-jdbc
-
-
-## Acknowledgements
-
-Distant Horizons has been graciously provided an open source license for <a href="https://www.yourkit.com/java/profiler/">YourKit Java Profiler</a>.  
-
-> <img src="https://www.yourkit.com/images/yklogo.png">
->
-> YourKit supports open source projects with innovative and intelligent tools
-for monitoring and profiling Java and .NET applications.
-YourKit is the creator of <a href="https://www.yourkit.com/java/profiler/">YourKit Java Profiler</a>,
-<a href="https://www.yourkit.com/dotnet-profiler/">YourKit .NET Profiler</a>,
-and <a href="https://www.yourkit.com/youmonitor/">YourKit YouMonitor</a>.
-
-
+The Distant Horizons logos are © 2024 by Pankakes and licensed under [CC BY-SA 4.0](LICENSE-LOGOS.txt).

@@ -26,6 +26,7 @@ import com.seibel.distanthorizons.api.enums.worldGeneration.EDhApiWorldGenerator
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.IDhApiDebugWireframeRenderer;
 import com.seibel.distanthorizons.api.objects.data.DhApiChunk;
 import com.seibel.distanthorizons.api.objects.data.IDhApiFullDataSource;
+import com.seibel.distanthorizons.core.util.math.DhVec3f;
 import com.seibel.distanthorizons.core.dataObjects.fullData.sources.FullDataSourceV2;
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataSourceProviderV2;
@@ -37,6 +38,7 @@ import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos2D;
 import com.seibel.distanthorizons.core.pos.DhChunkPos;
 import com.seibel.distanthorizons.core.pos.DhSectionPos;
+import com.seibel.distanthorizons.core.util.WorldGenUtil;
 import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.dataObjects.transformers.LodDataBuilder;
 import com.seibel.distanthorizons.core.render.renderer.DebugWireframeHandler;
@@ -60,6 +62,7 @@ import java.util.*;
 import java.util.List;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.IntSupplier;
 
 public class WorldGenerationQueue implements IFullDataSourceRetrievalQueue, IDebugRenderable
 {
@@ -70,6 +73,8 @@ public class WorldGenerationQueue implements IFullDataSourceRetrievalQueue, IDeb
 	
 	private final IDhApiWorldGenerator generator;
 	private final IDhServerLevel level;
+	/** null if there is no extra limit */
+	private final IntSupplier maxConcurrentTasksSupplier;
 	
 	/** contains the positions that need to be generated */
 	private final ConcurrentHashMap<Long, DataSourceRetrievalTask> waitingTaskByPos = new ConcurrentHashMap<>();
@@ -103,8 +108,11 @@ public class WorldGenerationQueue implements IFullDataSourceRetrievalQueue, IDeb
 	//=============//
 	//region constructor
 	
-	public WorldGenerationQueue(IDhApiWorldGenerator generator, IDhServerLevel level)
+	public WorldGenerationQueue(IDhApiWorldGenerator generator, IDhServerLevel level) { this(generator, level, null); }
+	/** @param maxConcurrentTasksSupplier if not null limits how many tasks can run at once, on top of the thread count config */
+	public WorldGenerationQueue(IDhApiWorldGenerator generator, IDhServerLevel level, IntSupplier maxConcurrentTasksSupplier)
 	{
+		this.maxConcurrentTasksSupplier = maxConcurrentTasksSupplier;
 		LOGGER.info("Creating world gen queue");
 		this.generator = generator;
 		this.level = level;
@@ -279,6 +287,11 @@ public class WorldGenerationQueue implements IFullDataSourceRetrievalQueue, IDeb
 		
 		// queue more tasks if any of the threads are available
 		int worldGenThreadCount = Math.max(Config.Common.MultiThreading.numberOfThreads.get(), 1);
+		if (this.maxConcurrentTasksSupplier != null
+			&& this.inProgressGenTasksByLodPos.size() >= this.maxConcurrentTasksSupplier.getAsInt())
+		{
+			return true;
+		}
 		return this.inProgressGenTasksByLodPos.size() > worldGenThreadCount;
 	}
 	/**
@@ -293,12 +306,19 @@ public class WorldGenerationQueue implements IFullDataSourceRetrievalQueue, IDeb
 		}
 		
 		
+		DhVec3f lookVector = (this.maxConcurrentTasksSupplier != null) ? WorldGenUtil.getLookVectorOrNull() : null;
+		
 		// find the closest task
 		TaskDistancePair closestTaskPair = this.waitingTaskByPos.reduceEntries(1024,
 			// get the target distance for each task
 			(Map.Entry<Long, DataSourceRetrievalTask> entry) ->
 			{ 
 				DataSourceRetrievalTask task = entry.getValue();
+				if (this.maxConcurrentTasksSupplier != null)
+				{
+					return new TaskDistancePair(task, WorldGenUtil.getNearestFirstPriority(task.pos, targetPos, lookVector));
+				}
+				
 				int distance = DhSectionPos.getCenterBlockPos(task.pos).chebyshevDist(targetPos);
 				distance /= DhSectionPos.getDetailLevel(task.pos); // generate low detail LODs first 
 				return new TaskDistancePair(entry.getValue(), distance);

@@ -50,6 +50,7 @@ import com.seibel.distanthorizons.core.util.threading.PriorityTaskPicker;
 import com.seibel.distanthorizons.core.util.threading.ThreadPoolUtil;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftClientWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import org.jetbrains.annotations.Nullable;
 
 import javax.annotation.WillNotClose;
@@ -94,6 +95,22 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 	
 	/** this reference is necessary so we can determine what VBO to render */
 	public volatile LodBufferContainer renderBufferContainer;
+	
+	/**
+	 * Which parts of this section have terrain in {@link LodRenderSection#renderBufferContainer}. <br>
+	 * The section is split into 8x8 cells, each one is a single bit, see {@link LodRenderSection#getCoverageBit}. 
+	 */
+	public volatile long coverage = 0L;
+	/** the coverage of the render data that's currently being built */
+	private volatile long pendingCoverage = 0L;
+	/** 
+	 * What's covered by this section or whatever children are shown in its place. <br>
+	 * Only used by the thread that ticks the tree. 
+	 */
+	long shownCoverage = 0L;
+	
+	public static final int COVERAGE_WIDTH = 8;
+	public static final long FULL_COVERAGE = -1L;
 	
 	
 	/** 
@@ -329,6 +346,11 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 				? this.fullDataSourceProvider.get(finalPos)
 				: this.fullDataSourceProvider.getAdjForDirection(finalPos, adjDirection))
 		{
+			if (direction == null)
+			{
+				this.pendingCoverage = calcCoverage(fullDataSource);
+			}
+			
 			ColumnRenderSource columnRenderSource = FullDataToRenderDataTransformer.transformFullDataToRenderSource(fullDataSource, this.clientLevelWrapper, renderDefinition, adjDirection);
 			return columnRenderSource;
 		}
@@ -338,6 +360,32 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 			return null;
 		}
 	}
+	/** a cell is only covered if all of its columns have data, air counts as well */
+	private static long calcCoverage(@Nullable FullDataSourceV2 fullDataSource)
+	{
+		if (fullDataSource == null || fullDataSource.isEmpty)
+		{
+			return 0L;
+		}
+		
+		long coverage = FULL_COVERAGE;
+		int cellWidth = FullDataSourceV2.WIDTH / COVERAGE_WIDTH;
+		for (int x = 0; x < FullDataSourceV2.WIDTH; x++)
+		{
+			for (int z = 0; z < FullDataSourceV2.WIDTH; z++)
+			{
+				LongArrayList column = fullDataSource.getColumnAtRelPos(x, z);
+				if (column == null || column.isEmpty())
+				{
+					coverage &= ~getCoverageBit(x / cellWidth, z / cellWidth);
+				}
+			}
+		}
+		return coverage;
+	}
+	/** @param cellX between 0 and {@link LodRenderSection#COVERAGE_WIDTH} */
+	public static long getCoverageBit(int cellX, int cellZ) { return 1L << (cellX * COVERAGE_WIDTH + cellZ); }
+	
 	/** Gets the render source diagonal from a sections position */
 	private ColumnRenderSource getDiagonalRenderSource(ColumnRenderSource thisRenderSource, EDhDirection northOrSouth, EDhDirection eastOrWest, AbstractDhApiRenderDefinition renderDefinition)
 	{
@@ -440,6 +488,7 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 				// close the old container
 				LodBufferContainer oldContainer = this.renderBufferContainer;
 				this.renderBufferContainer = bufferContainer.buffersUploaded ? bufferContainer : null;
+				this.coverage = bufferContainer.buffersUploaded ? this.pendingCoverage : 0L;
 				if (oldContainer != null)
 				{
 					oldContainer.close();

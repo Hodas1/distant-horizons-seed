@@ -22,6 +22,7 @@ package com.seibel.distanthorizons.core.render.QuadTree;
 import com.seibel.distanthorizons.api.enums.config.EDhApiMaxHorizontalResolution;
 import com.seibel.distanthorizons.api.interfaces.render.IDhApiCustomRenderRegister;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.IDhApiDebugWireframeRenderer;
+import com.seibel.distanthorizons.core.util.math.DhVec3f;
 import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.config.listeners.IConfigListener;
 import com.seibel.distanthorizons.core.dataObjects.fullData.sources.FullDataSourceV2;
@@ -584,6 +585,11 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		{
 			this.tickNodeHolder.addDisableNode(quadNode);
 			this.recursivelyDisableChildNodes(quadNode);
+			if (quadNode.value != null)
+			{
+				// nothing is needed here
+				quadNode.value.shownCoverage = LodRenderSection.FULL_COVERAGE;
+			}
 			return true;
 		}
 		
@@ -698,7 +704,26 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		}
 		else if (childNodeRenderCount >= 4)
 		{
+			// The children can finish loading before their terrain exists 
+			// (it's either being generated, or generation is paused).
+			// Keep showing this section until they can replace all of it, otherwise there would be holes.
+			long childCoverage = getChildCoverage(quadNode);
+			LodRenderSection renderSection = quadNode.value;
+			if (renderSection != null
+				&& renderSection.canRender()
+				&& (renderSection.coverage & ~childCoverage) != 0L)
+			{
+				this.tickNodeHolder.addEnableNode(quadNode);
+				this.recursivelyDisableChildNodes(quadNode);
+				renderSection.shownCoverage = renderSection.coverage;
+				return true;
+			}
+			
 			this.tickNodeHolder.addDisableNode(quadNode);
+			if (renderSection != null)
+			{
+				renderSection.shownCoverage = childCoverage;
+			}
 			
 			// all children can render,
 			// the area will be filled when rendering
@@ -713,6 +738,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 				// not all child positions are loaded yet, this one should be rendered instead
 				this.tickNodeHolder.addEnableNode(quadNode);
 				this.recursivelyDisableChildNodes(quadNode);
+				quadNode.value.shownCoverage = quadNode.value.coverage;
 			}
 			else
 			{
@@ -721,6 +747,42 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			
 			return nodeCanRender;
 		}
+	}
+	/** @return which parts of the given node are covered by its children */
+	private static long getChildCoverage(QuadNode<LodRenderSection> quadNode)
+	{
+		final int halfWidth = LodRenderSection.COVERAGE_WIDTH / 2;
+		
+		long coverage = 0L;
+		for (int i = 0; i < 4; i++)
+		{
+			QuadNode<LodRenderSection> childNode = quadNode.getChildByIndex(i);
+			if (childNode == null || childNode.value == null)
+			{
+				continue;
+			}
+			
+			long childCoverage = childNode.value.shownCoverage;
+			long childPos = childNode.sectionPos;
+			int cellOffsetX = Math.floorMod(DhSectionPos.getX(childPos), 2) * halfWidth;
+			int cellOffsetZ = Math.floorMod(DhSectionPos.getZ(childPos), 2) * halfWidth;
+			for (int x = 0; x < halfWidth; x++)
+			{
+				for (int z = 0; z < halfWidth; z++)
+				{
+					// each cell is as large as 2x2 of the child's cells
+					long childBits = LodRenderSection.getCoverageBit(x * 2, z * 2)
+						| LodRenderSection.getCoverageBit(x * 2 + 1, z * 2)
+						| LodRenderSection.getCoverageBit(x * 2, z * 2 + 1)
+						| LodRenderSection.getCoverageBit(x * 2 + 1, z * 2 + 1);
+					if ((childCoverage & childBits) == childBits)
+					{
+						coverage |= LodRenderSection.getCoverageBit(cellOffsetX + x, cellOffsetZ + z);
+					}
+				}
+			}
+		}
+		return coverage;
 	}
 	
 	/** @return true if the node at this position has uploaded its render data */
@@ -739,6 +801,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		if (quadNode.value != null 
 			&& quadNode.value.canRender())
 		{
+			quadNode.value.shownCoverage = quadNode.value.coverage;
 			if (!this.tickNodeHolder.getEnabledNodes().contains(parentNode))
 			{
 				this.tickNodeHolder.addEnableDeleteChildrenNode(quadNode);
@@ -953,8 +1016,17 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		// sort the nodes from nearest to farthest
 		this.sortedMissingPosList.clear();
 		this.sortedMissingPosList.addAll(this.missingGenerationPosSet);
+		boolean nearestFirst = this.fullDataSourceProvider.retrieveNearestFirst();
+		DhVec3f lookVector = nearestFirst ? WorldGenUtil.getLookVectorOrNull() : null;
 		this.sortedMissingPosList.sort((posA, posB) ->
 		{
+			if (nearestFirst)
+			{
+				return Integer.compare(
+					WorldGenUtil.getNearestFirstPriority(posA, playerPos, lookVector),
+					WorldGenUtil.getNearestFirstPriority(posB, playerPos, lookVector));
+			}
+			
 			int aDist = DhSectionPos.getManhattanBlockDistance(posA, playerPos);
 			int bDist = DhSectionPos.getManhattanBlockDistance(posB, playerPos);
 			return Integer.compare(aDist, bDist);
@@ -1026,9 +1098,18 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		{
 			// count the missing LODs
 			boolean highDetailRequestPresent = true;
+			boolean lowDetailRequestPresent = false;
+			int closestLowDetailDistance = Integer.MAX_VALUE;
 			for (int i = 0; i < this.sortedMissingPosList.size(); i++)
 			{
 				long missingPos = this.sortedMissingPosList.get(i);
+				
+				// positions the user doesn't want will never be generated, don't wait for them
+				if (nearestFirst
+					&& !this.fullDataSourceProvider.isRetrievalAllowed(missingPos))
+				{
+					continue;
+				}
 				
 				// chunk count
 				long sectionWidthInChunks = DhSectionPos.getChunkWidth(missingPos);
@@ -1040,9 +1121,28 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 				{
 					highDetailRequestPresent = false;
 				}
+				else
+				{
+					lowDetailRequestPresent = true;
+					closestLowDetailDistance = Math.min(closestLowDetailDistance, WorldGenUtil.getNearestFirstPriority(missingPos, playerPos, null));
+				}
 			}
 			
-			this.fullDataSourceProvider.setCanRegenerate(!highDetailRequestPresent);
+			// also check what's currently being generated
+			for (long queuedPos : this.queuedGenerationPosSet)
+			{
+				if (DhSectionPos.getDetailLevel(queuedPos) != DhSectionPos.SECTION_BLOCK_DETAIL_LEVEL)
+				{
+					closestLowDetailDistance = Math.min(closestLowDetailDistance, WorldGenUtil.getNearestFirstPriority(queuedPos, playerPos, null));
+				}
+			}
+			
+			// once the area around the player is filled, its detail is as important as the rest of the horizon
+			WorldGenUtil.seedNearbyFilled = closestLowDetailDistance > WorldGenUtil.SEED_NEARBY_FILLED_BLOCK_DISTANCE;
+			
+			this.fullDataSourceProvider.setCanRegenerate(nearestFirst
+				? !lowDetailRequestPresent
+				: !highDetailRequestPresent);
 		}
 		else
 		{
@@ -1106,6 +1206,16 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	private void tryQueuePosForRetrieval(long pos)
 	{
 		byte worldGenDetail = DhSectionPos.getDetailLevel(pos);
+		
+		// Full detail takes a lot longer to generate, start with rough terrain so there's something to see.
+		// It's also applied to the smaller sections, which are then replaced starting next to the player.
+		if (worldGenDetail < WorldGenUtil.SEED_FIRST_SECTION_DETAIL_LEVEL
+			&& this.fullDataSourceProvider.retrieveNearestFirst())
+		{
+			worldGenDetail = WorldGenUtil.SEED_FIRST_SECTION_DETAIL_LEVEL;
+			pos = DhSectionPos.convertToDetailLevel(pos, worldGenDetail);
+		}
+		
 		LongArrayList missingPosList = this.fullDataSourceProvider.getPositionsToRetrieve(pos, worldGenDetail);
 		if (missingPosList == null)
 		{

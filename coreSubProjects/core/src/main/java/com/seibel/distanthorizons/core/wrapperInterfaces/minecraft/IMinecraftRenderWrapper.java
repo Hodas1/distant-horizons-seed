@@ -115,6 +115,13 @@ public interface IMinecraftRenderWrapper extends IBindable
 	@Nullable
 	ILightMapWrapper getLightmapWrapper(@NotNull ILevelWrapper level);
 	
+	/**
+	 * Only call this on the render thread.
+	 * @return the horizontal distance in blocks to the closest chunk the client hasn't loaded, 
+	 *          {@link Double#MAX_VALUE} if everything in the given radius is loaded.
+	 */
+	default double getDistanceToClosestUnloadedChunk(double blockX, double blockZ, int chunkRadius) { return Double.MAX_VALUE; }
+	
 	
 	
 }

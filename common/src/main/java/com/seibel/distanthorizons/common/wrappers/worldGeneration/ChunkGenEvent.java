@@ -96,8 +96,14 @@ public final class ChunkGenEvent
 		EDhApiDistantGeneratorMode generatorMode, EDhApiWorldGenerationStep target, Consumer<IChunkWrapper> resultConsumer,
 		ExecutorService worldGeneratorThreadPool)
 	{
+		boolean loadChunksFromDisk = true;
+		#if MC_VER >= MC_26_3_0
+		// a hidden seed world never has any saved chunks
+		loadChunksFromDisk = !(genEnvironment.globalParams.mcServerLevel.getServer() instanceof com.seibel.distanthorizons.common.wrappers.worldGeneration.seed.SeedGhostServer);
+		#endif
+		
 		ChunkGenEvent genEvent = new ChunkGenEvent(minPos, widthInChunks, 
-			genEnvironment, generatorMode, target, /*loadChunksFromDisk*/true,
+			genEnvironment, generatorMode, target, loadChunksFromDisk,
 			resultConsumer);
 		
 		try

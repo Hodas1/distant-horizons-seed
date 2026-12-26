@@ -34,6 +34,12 @@ import com.seibel.distanthorizons.core.generation.tasks.ERetrievalResultState;
 import com.seibel.distanthorizons.core.multiplayer.client.SyncOnLoadRequestQueue;
 import com.seibel.distanthorizons.core.multiplayer.client.ClientNetworkState;
 import com.seibel.distanthorizons.core.logging.DhLogger;
+import com.seibel.distanthorizons.api.enums.worldGeneration.EDhApiWorldGenerationStep;
+import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
+import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos2D;
+import com.seibel.distanthorizons.core.util.LodUtil;
+import com.seibel.distanthorizons.core.util.WorldGenUtil;
+import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftClientWrapper;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
@@ -50,11 +56,17 @@ import java.util.concurrent.TimeUnit;
 public class RemoteFullDataSourceProvider extends GeneratedFullDataSourceProvider
 {
 	private static final DhLogger LOGGER = new DhLoggerBuilder().build();
+	@Nullable
+	private static final IMinecraftClientWrapper MC_CLIENT = SingletonInjector.INSTANCE.get(IMinecraftClientWrapper.class);
 	
 	@Nullable
 	private final ClientNetworkState networkState;
 	@Nullable
 	private final SyncOnLoadRequestQueue syncOnLoadRequestQueue;
+	/** true when missing LODs are generated locally from the world's seed instead of being requested from the server */
+	private volatile boolean usingSeedGeneration = false;
+	public void setUsingSeedGeneration(boolean usingSeedGeneration) { this.usingSeedGeneration = usingSeedGeneration; }
+	
 	private final Set<Long> visitedPositions = Collections.newSetFromMap(CacheBuilder.newBuilder()
 			.expireAfterWrite(20, TimeUnit.MINUTES)
 			.<Long, Boolean>build()
@@ -86,13 +98,58 @@ public class RemoteFullDataSourceProvider extends GeneratedFullDataSourceProvide
 	@Override
 	public EDhApiGeneratorPlan getGeneratorPlan()
 	{
-		return this.networkState != null
+		return (this.networkState != null && !this.usingSeedGeneration)
 			? this.networkState.sessionConfig.getGeneratorPlan()
 			: Config.Common.WorldGenerator.generatorPlan.get();
 	}
 
 	@Override
-	public boolean canQueueRetrievalNow() { return this.canQueueRetrievalNow(true); }
+	public boolean retrieveNearestFirst() { return this.usingSeedGeneration; }
+	
+	@Override
+	protected EDhApiWorldGenerationStep getRequiredWorldGenStep(long pos)
+	{
+		EDhApiWorldGenerationStep step = super.getRequiredWorldGenStep(pos);
+		return (this.usingSeedGeneration && step == EDhApiWorldGenerationStep.SURFACE)
+			? WorldGenUtil.SEED_ROUGH_STEP
+			: step;
+	}
+
+	@Override
+	public boolean canQueueRetrievalNow() 
+	{
+		if (this.usingSeedGeneration)
+		{
+			// Only queue a few sections at a time while the horizon is being filled.
+			// A long queue would first have to be emptied before
+			// the generator could react to the player turning around.
+			IFullDataSourceRetrievalQueue queue = this.worldGenQueueRef.get();
+			if (queue != null
+				&& !queue.getCanRegenerate()
+				&& queue.getWaitingTaskCount() >= MAX_WAITING_SEED_TASKS)
+			{
+				return false;
+			}
+		}
+		
+		return this.canQueueRetrievalNow(!this.usingSeedGeneration); 
+	}
+	private static final int MAX_WAITING_SEED_TASKS = 24;
+	/** on top of the normal limit, otherwise filling the horizon would never leave a free slot */
+	private static final int EXTRA_WAITING_SEED_REGEN_TASKS = 16;
+	
+	@Override
+	public boolean canQueueRegenerationNow()
+	{
+		if (this.usingSeedGeneration)
+		{
+			IFullDataSourceRetrievalQueue queue = this.worldGenQueueRef.get();
+			return queue != null
+				&& queue.getWaitingTaskCount() < MAX_WAITING_SEED_TASKS + EXTRA_WAITING_SEED_REGEN_TASKS
+				&& this.canQueueRetrievalNow(false);
+		}
+		return super.canQueueRegenerationNow();
+	}
 
 	@Override
 	public boolean isRetrievalAllowed(long pos)
@@ -101,6 +158,21 @@ public class RemoteFullDataSourceProvider extends GeneratedFullDataSourceProvide
 		if (queue == null)
 		{
 			return false;
+		}
+		
+		if (!(queue instanceof RemoteWorldRetrievalQueue))
+		{
+			// generated locally, only the user's own limits apply
+			if (this.usingSeedGeneration
+				&& MC_CLIENT != null)
+			{
+				int maxBlockDistance = Config.Client.SeedTerrain.maxDistanceInChunks.get() * LodUtil.CHUNK_WIDTH;
+				if (WorldGenUtil.getNearestFirstPriority(pos, new DhBlockPos2D(MC_CLIENT.getPlayerBlockPos()), null) > maxBlockDistance)
+				{
+					return false;
+				}
+			}
+			return super.isRetrievalAllowed(pos);
 		}
 		
 		return ((RemoteWorldRetrievalQueue) queue).isRetrievalAllowed(pos);

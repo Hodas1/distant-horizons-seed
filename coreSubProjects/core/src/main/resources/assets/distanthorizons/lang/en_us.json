@@ -90,6 +90,63 @@
     
     
     
+  "distanthorizons.config.client.seedTerrain":
+    "Seed Terrain & Zoom",
+  "distanthorizons.config.client.seedTerrain.maxDistanceInChunks":
+    "Max Seed Distance (Chunks)",
+  "distanthorizons.config.client.seedTerrain.maxDistanceInChunks.@tooltip":
+    "How far away terrain is generated from the seed, in chunks.\nTerrain that was already generated farther away stays visible.\n\nCan't go past the LOD render distance.",
+  "distanthorizons.config.client.seedTerrain.detailedDistanceInChunks":
+    "Detailed Distance (Chunks)",
+  "distanthorizons.config.client.seedTerrain.detailedDistanceInChunks.@tooltip":
+    "Up to this distance terrain is fully generated,\nwith the real shape of trees and structures.\nFarther away they are simplified.\n\nHigher uses more CPU and disk space.",
+  "distanthorizons.config.client.seedTerrain.farTrees":
+    "Far Trees",
+  "distanthorizons.config.client.seedTerrain.farTrees.@tooltip":
+    "Shows simplified, blocky trees past the detailed distance.\nIf disabled there are only trees where the terrain is fully detailed.\n\nOnly changes terrain that is generated from now on.",
+  "distanthorizons.config.client.seedTerrain.farStructures":
+    "Far Structures",
+  "distanthorizons.config.client.seedTerrain.farStructures.@tooltip":
+    "Shows simplified villages, temples, outposts, etc. past the detailed distance.\n\nOnly changes terrain that is generated from now on.",
+  "distanthorizons.config.client.seedTerrain.minFps":
+    "Stop Generating Below (FPS)",
+  "distanthorizons.config.client.seedTerrain.minFps.@tooltip":
+    "Below this FPS no terrain is generated from the seed,\nit continues once the FPS recovers.\nTerrain that was already generated stays visible.\n0 = never stop.\n\nIf the game itself limits the FPS below this number\n(VSync, max framerate, AFK) 90% of that limit is used instead.",
+  "distanthorizons.config.client.seedTerrain.minFpsStandingStill":
+    "Stop Generating Below, Standing Still (FPS)",
+  "distanthorizons.config.client.seedTerrain.minFpsStandingStill.@tooltip":
+    "Used instead of the normal minimum FPS while you are standing still.\n0 = never stop.",
+  "distanthorizons.config.client.seedTerrain.minFpsZoomed":
+    "Stop Generating Below, Zoomed (FPS)",
+  "distanthorizons.config.client.seedTerrain.minFpsZoomed.@tooltip":
+    "Used instead of the normal minimum FPS while you are zoomed in.\n0 = never stop.",
+  "distanthorizons.config.client.seedTerrain.maxTasks":
+    "Areas Generated At Once",
+  "distanthorizons.config.client.seedTerrain.maxTasks.@tooltip":
+    "Higher fills the horizon faster but uses more CPU.",
+  "distanthorizons.config.client.seedTerrain.keepTerrainUntilChunksLoad":
+    "Keep Terrain Until Chunks Load",
+  "distanthorizons.config.client.seedTerrain.keepTerrainUntilChunksLoad.@tooltip":
+    "Keeps showing the distant terrain around you\nuntil the real chunks have loaded.",
+  "distanthorizons.config.client.seedTerrain.approachToleranceInBlocks":
+    "Approach Tolerance (Blocks)",
+  "distanthorizons.config.client.seedTerrain.approachToleranceInBlocks.@tooltip":
+    "How many extra blocks of distant terrain are kept\nin front of chunks that are still loading.",
+  "distanthorizons.config.client.seedTerrain.fadeTerrainEdge":
+    "Fade Terrain Edge",
+  "distanthorizons.config.client.seedTerrain.fadeTerrainEdge.@tooltip":
+    "Fades the terrain into the sky where it ends,\ninstead of showing a square edge.",
+  "distanthorizons.config.client.seedTerrain.zoomMagnification":
+    "Zoom Strength",
+  "distanthorizons.config.client.seedTerrain.zoomMagnification.@tooltip":
+    "How many times closer things look while the zoom key is held.\n\nThe key can be changed in Minecraft's Controls menu,\nunder Distant Horizons.",
+  "key.distanthorizons.zoom":
+    "Zoom (hold)",
+  "key.category.distanthorizons.keys":
+    "Distant Horizons",
+
+
+
   "distanthorizons.config.client.advanced":
     "Advanced options",
     

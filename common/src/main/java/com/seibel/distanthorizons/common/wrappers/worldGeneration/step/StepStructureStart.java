@@ -44,7 +44,7 @@ public final class StepStructureStart extends AbstractWorldGenStep
 {
 	private static final DhLogger LOGGER = new DhLoggerBuilder().build();
 	private static final ChunkStatus STATUS = ChunkStatus.STRUCTURE_STARTS;
-	private static final ReentrantLock STRUCTURE_PLACEMENT_LOCK = new ReentrantLock();
+	public static final ReentrantLock STRUCTURE_PLACEMENT_LOCK = new ReentrantLock();
 	
 	private final DhChunkGenerator dhChunkGen;
 	

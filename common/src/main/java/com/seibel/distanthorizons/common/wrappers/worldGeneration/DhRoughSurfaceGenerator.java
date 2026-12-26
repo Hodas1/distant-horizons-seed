@@ -24,6 +24,7 @@ import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import com.seibel.distanthorizons.core.pos.DhChunkPos;
 import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos2D;
 import com.seibel.distanthorizons.core.util.LodUtil;
+import com.seibel.distanthorizons.core.util.WorldGenUtil;
 import com.seibel.distanthorizons.core.util.objects.pooling.PhantomArrayList.PhantomArrayListCheckout;
 import com.seibel.distanthorizons.core.util.objects.pooling.PhantomArrayList.PhantomArrayListPool;
 import com.seibel.distanthorizons.core.wrapperInterfaces.block.IBlockStateWrapper;
@@ -56,6 +57,9 @@ import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.core.QuartPos;
 #else
 import com.mojang.datafixers.util.Pair;
+import com.seibel.distanthorizons.common.wrappers.worldGeneration.seed.SeedGhostServer;
+import com.seibel.distanthorizons.common.wrappers.worldGeneration.seed.SeedRoughDecorator;
+import com.seibel.distanthorizons.common.wrappers.worldGeneration.seed.SeedStructures;
 import net.minecraft.core.BlockPos;
 #endif
 
@@ -98,7 +102,15 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 	private final IBlockStateWrapper iceBlock;
 	private final IBlockStateWrapper snowBlock;
 	
+	private final EDhApiWorldGenerationStep roughStep;
+	
 	private final GenParams genParams;
+	
+	#if MC_VER >= MC_26_3_0
+	/** null unless the terrain is generated from a seed for a different server */
+	@Nullable
+	private final SeedRoughDecorator seedDecorator;
+	#endif
 	
 	/** 
 	 * I'd be nice to have this static so we could re-use data across worlds.
@@ -123,6 +135,15 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 		this.snowBlock = BlockStateWrapper.getSnowBlockStateWrapper(this.serverLevelWrapper);
 		
 		this.genParams = new GenParams(dhChunkGenerator, this.serverLevelWrapper);
+		
+		#if MC_VER >= MC_26_3_0
+		// levels with a ceiling only have a flat surface
+		SeedStructures seedStructures = serverLevelWrapper.hasCeiling() ? null : SeedGhostServer.getStructuresOrNull(this.genParams.serverLevel);
+		this.seedDecorator = (seedStructures != null) ? new SeedRoughDecorator(serverLevelWrapper, dhChunkGenerator, seedStructures) : null;
+		this.roughStep = SeedGhostServer.getStructuresOrNull(this.genParams.serverLevel) != null ? WorldGenUtil.SEED_ROUGH_STEP : EDhApiWorldGenerationStep.SURFACE;
+		#else
+		this.roughStep = EDhApiWorldGenerationStep.SURFACE;
+		#endif
 	}
 	
 	//endregion
@@ -220,6 +241,14 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 			//=====================//
 			//region
 			
+			#if MC_VER >= MC_26_3_0
+			int columnWidth = BitShiftUtil.powerOfTwo(detailLevel);
+			SeedRoughDecorator.Decoration decoration = new SeedRoughDecorator.Decoration();
+			List<SeedStructures.Building> buildings = (this.seedDecorator != null)
+				? this.seedDecorator.getBuildings(chunkPosMinX * 16, chunkPosMinZ * 16, columnWidth, width)
+				: Collections.emptyList();
+			#endif
+			
 			for (int x = 0; x < width; x++)
 			{
 				for (int z = 0; z < width; z++)
@@ -257,8 +286,20 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 							blockX, blockZ);
 					
 					
+					#if MC_VER >= MC_26_3_0
+					if (this.seedDecorator != null)
+					{
+						boolean underwater = (waterHeight != NO_WATER_HEIGHT);
+						this.seedDecorator.decorate(
+							blockX, blockZ, columnWidth,
+							underwater ? waterHeight : surfaceHeight, underwater, biomeWrapper,
+							buildings, decoration);
+					}
+					#endif
+					
 					// populate datasource
 					this.populateApiDataPoints(
+						#if MC_VER >= MC_26_3_0 decoration, #endif
 						pooledFullDataSource, apiDataPoints, 
 						waterHeight, surfaceHeight, 
 						isColdBiome, surfaceBlock, biomeWrapper, 
@@ -277,6 +318,7 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 		resultConsumer.accept(pooledFullDataSource);
 	}
 	private void populateApiDataPoints(
+		#if MC_VER >= MC_26_3_0 SeedRoughDecorator.Decoration decoration, #endif
 		IDhApiFullDataSource pooledFullDataSource, ArrayList<DhApiTerrainDataPoint> apiDataPoints, 
 		int waterHeight, int surfaceHeight, 
 		boolean isColdBiome, 
@@ -351,11 +393,32 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 		}
 		
 		
+		#if MC_VER >= MC_26_3_0
+		// trees and buildings
+		int decorationTop = Math.min(decoration.top, relativeMaxHeight - 1);
+		if (decorationTop > surfaceHeight)
+		{
+			int lowerTop = (decoration.upperBlock == null) ? decorationTop : Math.min(decoration.lowerTop, decorationTop);
+			if (lowerTop > surfaceHeight)
+			{
+				apiDataPoints.add(DhApiTerrainDataPoint.create((byte) 0, 0, LodUtil.MAX_MC_LIGHT, surfaceHeight, lowerTop,
+					decoration.lowerBlock, biomeWrapper));
+			}
+			if (decorationTop > lowerTop)
+			{
+				apiDataPoints.add(DhApiTerrainDataPoint.create((byte) 0, 0, LodUtil.MAX_MC_LIGHT, Math.max(lowerTop, surfaceHeight), decorationTop,
+					decoration.upperBlock, biomeWrapper));
+			}
+			surfaceHeight = decorationTop;
+		}
+		#endif
+		
+		
 		// air to world height
 		apiDataPoints.add(DhApiTerrainDataPoint.create((byte) 0, 0, LodUtil.MAX_MC_LIGHT, surfaceHeight, relativeMaxHeight,
 			BlockStateWrapper.AIR, biomeWrapper));
 		
-		pooledFullDataSource.setApiDataPointColumn(x, z, EDhApiWorldGenerationStep.SURFACE, apiDataPoints);
+		pooledFullDataSource.setApiDataPointColumn(x, z, this.roughStep, apiDataPoints);
 	}
 	
 	

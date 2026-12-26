@@ -57,6 +57,7 @@ import com.seibel.distanthorizons.common.render.blaze.wrappers.uniform.BlazeUnif
 import com.seibel.distanthorizons.common.wrappers.minecraft.MinecraftRenderWrapper;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
+import com.seibel.distanthorizons.core.render.TerrainEdgeTracker;
 import com.seibel.distanthorizons.core.util.RenderUtil;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.IDhApiFarFadeRenderer;
 
@@ -181,6 +182,16 @@ public class BlazeDhFarFadeRenderer implements IDhApiFarFadeRenderer
 				.putFloat(fadeEndDistance) // uEndFadeBlockDistance
 				.putMat4f(renderParams.dhInverseMvmProjectionMatrix) // uDhInvMvmProj
 				.putInt((renderParams.renderDefinition.getDepthRange() == EDhApiDepthRange.ZERO_TO_POS_ONE) ? 1 : 0) // uDepthIsZeroToPositiveOne
+			;
+			TerrainEdgeTracker edgeTracker = TerrainEdgeTracker.INSTANCE;
+			for (int i = 0; i < TerrainEdgeTracker.DIRECTION_COUNT; i += 4)
+			{
+				this.fragUniformBufferWrapper.putVec4f(
+					edgeTracker.getDistance(i), edgeTracker.getDistance(i + 1),
+					edgeTracker.getDistance(i + 2), edgeTracker.getDistance(i + 3)); // uTerrainEdge
+			}
+			this.fragUniformBufferWrapper
+				.putInt(TerrainEdgeTracker.isEnabled() ? 1 : 0) // uFadeTerrainEdge
 				.finishAndUpload()
 			;
 		}

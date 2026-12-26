@@ -415,6 +415,14 @@ public final class DhChunkGenerator implements IChunkGenerator
 		// create empty chunks for world gen //
 		//===================================//
 		
+		#if MC_VER >= MC_26_3_0
+		// structures that start next to this area can reach into it
+		com.seibel.distanthorizons.common.wrappers.worldGeneration.seed.SeedStructures seedStructures
+			= (genEvent.targetGenerationStep.value >= EDhApiWorldGenerationStep.FEATURES.value)
+				? com.seibel.distanthorizons.common.wrappers.worldGeneration.seed.SeedGhostServer.getStructuresOrNull(this.globalParams.mcServerLevel)
+				: null;
+		#endif
+		
 		Iterator<ChunkPos> emptyChunkPosIterator = ChunkPosGenStream.getIterator(
 			genEvent.minChunkPos.getX(), genEvent.minChunkPos.getZ(), 
 			genEvent.widthInChunks,
@@ -430,6 +438,13 @@ public final class DhChunkGenerator implements IChunkGenerator
 			{
 				ChunkWrapper chunkWrapper = this.chunkFileReader.CreateProtoChunkWrapper(this.globalParams.mcServerLevel, chunkPos);
 				chunkWrappersByDhPos.put(dhChunkPos, chunkWrapper);
+				
+				#if MC_VER >= MC_26_3_0
+				if (seedStructures != null)
+				{
+					seedStructures.addStructureStarts(chunkWrapper.getChunk());
+				}
+				#endif
 			}
 		}
 		
@@ -796,17 +811,21 @@ public final class DhChunkGenerator implements IChunkGenerator
 				
 				// give MC a few seconds to save the chunk before
 				// we can process update events there again
-				this.chunkSaveIgnoreTimer.schedule(new TimerTask()
+				// (without an update manager the timer would only keep the chunk in memory)
+				if (this.updateManager != null)
 				{
-					@Override
-					public void run() 
+					this.chunkSaveIgnoreTimer.schedule(new TimerTask()
 					{
-						if (DhChunkGenerator.this.updateManager != null)
+						@Override
+						public void run() 
 						{
-							DhChunkGenerator.this.updateManager.removePosToIgnore(chunkWrapper.getChunkPos());
+							if (DhChunkGenerator.this.updateManager != null)
+							{
+								DhChunkGenerator.this.updateManager.removePosToIgnore(chunkWrapper.getChunkPos());
+							}
 						}
-					}
-				}, MS_TO_IGNORE_CHUNK_AFTER_COMPLETION);
+					}, MS_TO_IGNORE_CHUNK_AFTER_COMPLETION);
+				}
 			}
 		}
 	}

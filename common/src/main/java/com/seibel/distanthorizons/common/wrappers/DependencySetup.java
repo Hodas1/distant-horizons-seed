@@ -112,6 +112,8 @@ public class DependencySetup implements IDependencySetup
 		SingletonInjector.INSTANCE.bind(IConfigGui.class, ClassicConfigGUI.CONFIG_CORE_INTERFACE);
 		SingletonInjector.INSTANCE.bind(IBlockStateTextureAndModelProvider.class, BlockStateTextureAndModelProvider.INSTANCE);
 		SingletonInjector.INSTANCE.bind(DebugWireframeHandler.class, DebugWireframeHandler.INSTANCE);
+		SingletonInjector.INSTANCE.bind(com.seibel.distanthorizons.core.wrapperInterfaces.worldGeneration.ISeedWorldProvider.class,
+			com.seibel.distanthorizons.common.wrappers.worldGeneration.seed.SeedWorldProvider.INSTANCE);
 	}
 	
 	//endregion

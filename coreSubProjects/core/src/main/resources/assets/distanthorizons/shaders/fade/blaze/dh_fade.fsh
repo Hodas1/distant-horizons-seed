@@ -15,6 +15,10 @@ layout (std140) uniform fragUniformBlock
     mat4 uDhInvMvmProj;
     
     bool uDepthIsZeroToPositiveOne;
+
+    // ends of the terrain in each direction, 4 per vector
+    vec4 uTerrainEdge[16];
+    bool uFadeTerrainEdge;
 };
 
 uniform sampler2D uMcColorTexture;
@@ -45,6 +49,34 @@ vec3 calcViewPosition(float fragmentDepth, mat4 invMvmProj)
     return eyeCoord.xyz / eyeCoord.w;
 }
 
+
+
+float getTerrainEdgeDistance(int direction)
+{
+    direction = direction & 63;
+    return uTerrainEdge[direction >> 2][direction & 3];
+}
+
+/** 1 = visible, 0 = hidden by the sky */
+float getTerrainEdgeVisibility(vec2 horizontalOffset)
+{
+    if (!uFadeTerrainEdge)
+    {
+        return 1.0;
+    }
+
+    // which two directions is this between?
+    float direction = atan(horizontalOffset.y, horizontalOffset.x) / 6.28318531 * 64.0;
+    int directionIndex = int(floor(direction));
+    float edge = mix(
+        getTerrainEdgeDistance(directionIndex), 
+        getTerrainEdgeDistance(directionIndex + 1),
+        direction - floor(direction));
+
+    float fadeLength = clamp(edge * 0.35, 48.0, 1200.0);
+    float fadeEnd = edge * 0.97;
+    return 1.0 - smoothstep(fadeEnd - fadeLength, fadeEnd, length(horizontalOffset));
+}
 
 /**
  * Used to fade out vanilla chunks so the transition
@@ -78,6 +110,7 @@ void main()
     // Smoothly transition between combinedMcDhColor and uDhColorTexture
     // as the depth increases from the camera
     float fadeStep = smoothstep(startFade, endFade, dhFragmentDistance);
+    fadeStep *= getTerrainEdgeVisibility(dhVertexWorldPos.xz);
     fragColor = mix(combinedMcDhColor, dhColor, fadeStep);
     fragColor.a = 1.0;
     
