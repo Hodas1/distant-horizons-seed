@@ -227,7 +227,7 @@ public final class SeedTerrainSolver
 			return this.rowState;
 		}
 		
-		private void ensureCapacity(int size)
+		void ensureCapacity(int size)
 		{
 			if (this.height.length >= size)
 			{

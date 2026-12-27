@@ -89,12 +89,12 @@ public class ClientOnlySaveStructure implements ISaveStructure
 				}
 				
 				// This world was identified by the server directly, so we can know for sure which folder to use.				
-				saveFolder = getSaveFolderByLevelId(serverKey, keyedClientLevel.getServerLevelKey());
+				saveFolder = findSaveFolder(serverKey, keyedClientLevel.getServerLevelKey());
 			}
 			else
 			{
 				// get the default folder
-				saveFolder = getSaveFolderByLevelId(getServerFolderName(), levelWrapper.getDhIdentifier());
+				saveFolder = findSaveFolder(getServerFolderName(), levelWrapper.getDhIdentifier());
 			}
 			
 			// Allow API users to override the save folder
@@ -180,14 +180,20 @@ public class ClientOnlySaveStructure implements ISaveStructure
 	}
 	
 	
+	/** also finds folders that were created before the server was renamed */
+	private static File findSaveFolder(String folderName, String dimensionName)
+	{ return ServerFolderFinder.find(getRootFolder(), getSaveFolderByLevelId(folderName, dimensionName), getAddressForFolders()); }
 	private static File getSaveFolderByLevelId(String folderName, String dimensionName)
+	{ return new File(new File(getRootFolder(), folderName), dimensionName.replaceAll(":", "@@")); }
+	private static File getRootFolder() { return new File(MC_SHARED.getInstallationDirectory().getPath(), SERVER_DATA_FOLDER_NAME); }
+	
+	/** @return empty if only the folder's name should be used */
+	private static String getAddressForFolders()
 	{
-		String path = MC_SHARED.getInstallationDirectory().getPath() + File.separatorChar
-				+ SERVER_DATA_FOLDER_NAME + File.separatorChar
-				+ folderName + File.separatorChar
-				+ dimensionName.replaceAll(":", "@@");
-		
-		return new File(path);
+		return (!MC_CLIENT.connectedToReplay()
+				&& Config.Client.Advanced.Multiplayer.serverFolderNameMode.get() == EDhApiServerFolderNameMode.NAME_ONLY)
+			? MC_CLIENT.getCurrentServerIp()
+			: "";
 	}
 	
 	/** Generated from the server the client is currently connected to. */
@@ -246,6 +252,16 @@ public class ClientOnlySaveStructure implements ISaveStructure
 	//==================//
 	// override methods //
 	//==================//
+	
+	@Override
+	public void onSaveFolderUsed(File saveFolder)
+	{
+		// API users can choose any other folder
+		if (saveFolder.getAbsoluteFile().toPath().startsWith(getRootFolder().getAbsoluteFile().toPath()))
+		{
+			ServerFolderFinder.saveAddress(saveFolder, getAddressForFolders());
+		}
+	}
 	
 	@Override
 	public void close() {  }

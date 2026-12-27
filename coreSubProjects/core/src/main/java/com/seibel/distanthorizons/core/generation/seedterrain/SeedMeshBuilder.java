@@ -141,7 +141,7 @@ public final class SeedMeshBuilder
 	
 	private void build()
 	{
-		SeedTerrain.Area area = this.terrain.calculate(this.minBlockX, this.minBlockZ, this.step, CORNERS, CORNERS);
+		SeedTerrain.Area area = this.terrain.calculateSection(this.pos, this.minBlockX, this.minBlockZ, this.step, CORNERS);
 		
 		this.setCorners(area);
 		this.addGround(area);

@@ -10,11 +10,14 @@ This project isn't affiliated with or supported by the Distant Horizons team. Pl
 ## What's different
 
 - **Seed terrain on multiplayer.** The server doesn't need any mod. Real chunks always replace calculated ones.
-- **The whole horizon after a few seconds.** Terrain past the closest area isn't generated chunk by chunk and isn't stored. A solver calculates only its height and climate directly from the seed, thousands of times faster than generating the chunks.
+- **The whole horizon after a few seconds.** Terrain past the closest area isn't generated chunk by chunk. A solver calculates only its height and climate directly from the seed, thousands of times faster than generating the chunks.
 - **Forests, snow, villages, temples and outposts** in the distance, simplified. Closer than 32 chunks (adjustable) everything has its real shape.
 - **Fast rendering.** Distant terrain is drawn from a few shared buffers, and terrain hidden behind mountains is skipped.
 - **No holes while moving.** Distant terrain stays visible until the real chunks have loaded.
 - **Terrain ahead first.** While you move, terrain improves in rings around you, and each ring starts with the direction you're going. This also works at elytra speed, where generation was paused before. Can be turned off with **Improve Terrain Ahead First**.
+- **The Nether from the seed.** Its floors, ceilings, lava lakes and biomes are calculated like the Overworld. Before, a flat placeholder was generated and stored up to the maximum distance.
+- **Dark caves.** Where a cave continues past the loaded chunks you see darkness instead of the terrain outside.
+- **Everything stays saved.** Explored and generated terrain was always kept. Now the calculated horizon and the structures found in it are too, in a file of at most 64 MB per dimension, so they don't have to be calculated again the next time you join. Renaming a server in your server list doesn't lose its terrain anymore, as long as its address stays the same.
 - **Soft, rounded terrain edge** that fades into the sky.
 - **FPS limits.** Generation pauses below 70 FPS while moving, 40 while standing still and 30 while zoomed in. All three can be changed.
 - **Zoom key** (hold <kbd>C</kbd> by default) with adjustable strength. The zoomed area gets more detail first.
@@ -48,7 +51,8 @@ These are single runs on one computer, yours will be different.
 ### Known limits
 
 - Calculated terrain isn't exact. Compared with really generated terrain, 76% of the heights were identical and 93% differed by at most 2 blocks. Caves, overhangs and small details are missing.
-- The Nether and the End are only calculated on Minecraft 26.3 and newer.
+- In the Nether, tunnels carved by the game, fortresses and bastions are missing until the real terrain was generated, and huge fungi are simplified. Real terrain is generated up to 32 chunks away (adjustable), because walls block the view long before that.
+- The End is only generated on Minecraft 26.3 and newer.
 - At elytra speed, terrain to your left and right mostly stays simplified until you slow down.
 - Shaders (Iris) weren't tested with the new renderer.
 

@@ -35,7 +35,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 	@Override
 	public IServerLevelWrapper getOrCreateServerLevel(IClientLevelWrapper clientLevelWrapper) { throw new UnsupportedOperationException(); }
 	@Override
-	public ISeedTerrain createSeedTerrain(IClientLevelWrapper clientLevelWrapper) { return null; }
+	public ISeedTerrain createSeedTerrain(IClientLevelWrapper clientLevelWrapper, java.io.File saveFolder) { return null; }
 	@Override
 	public int getMaxConcurrentTasks() { return 1; }
 	@Override
@@ -92,6 +92,7 @@ import net.minecraft.world.level.levelgen.WorldOptions;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -472,7 +473,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 	
 	@Override
 	@Nullable
-	public ISeedTerrain createSeedTerrain(@NotNull IClientLevelWrapper clientLevelWrapper)
+	public ISeedTerrain createSeedTerrain(@NotNull IClientLevelWrapper clientLevelWrapper, @NotNull File saveFolder)
 	{
 		// the End uses a different formula
 		ResourceKey<Level> dimension = getDimension(clientLevelWrapper);
@@ -501,7 +502,8 @@ public class SeedWorldProvider implements ISeedWorldProvider
 			SeedTerrainSolver solver = new SeedTerrainSolver(seed, SeedWorldProvider::openGameFile);
 			SeedBiomeTable biomeTable = new SeedBiomeTable(createBiomeBoxes());
 			SeedTerrain terrain = new SeedTerrain(clientLevelWrapper, seed, solver, biomeTable, 
-				#if (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0) new GhostStructureFinder(clientLevelWrapper, new SeedSurface(solver, biomeTable)) #else /*structures*/ null #endif);
+				#if (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0) new GhostStructureFinder(clientLevelWrapper, new SeedSurface(solver, biomeTable)) #else /*structures*/ null #endif,
+				saveFolder);
 			LOGGER.info("Distant terrain will be calculated directly from the seed, prepared in ["+(System.currentTimeMillis() - startMs)+"] ms.");
 			return terrain;
 		}

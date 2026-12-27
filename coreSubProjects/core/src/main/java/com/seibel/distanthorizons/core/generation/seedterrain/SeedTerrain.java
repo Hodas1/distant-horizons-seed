@@ -31,6 +31,7 @@ import com.seibel.distanthorizons.core.util.FullDataPointUtil;
 import com.seibel.distanthorizons.core.util.LodUtil;
 import com.seibel.distanthorizons.core.util.WorldGenUtil;
 import com.seibel.distanthorizons.core.util.objects.DataCorruptedException;
+import com.seibel.distanthorizons.core.wrapperInterfaces.IVersionConstants;
 import com.seibel.distanthorizons.core.wrapperInterfaces.IWrapperFactory;
 import com.seibel.distanthorizons.core.wrapperInterfaces.block.IBlockStateWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IBiomeWrapper;
@@ -38,6 +39,7 @@ import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapp
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -67,6 +69,9 @@ public final class SeedTerrain implements ISeedTerrain
 	private static final byte MIN_STORED_STEP = EDhApiWorldGenerationStep.FEATURES.value;
 	
 	private final SeedBuildingCache buildingCache;
+	/** null if nothing should be saved */
+	@Nullable
+	private final SeedTerrainCache savedTerrain;
 	final SeedTerrainSolver solver;
 	final SeedBiomeTable biomeTable;
 	final SeedClayBands clayBands;
@@ -144,10 +149,26 @@ public final class SeedTerrain implements ISeedTerrain
 	//=============//
 	//region
 	
-	/** @param structureFinder if null the terrain won't have any structures */
-	public SeedTerrain(IClientLevelWrapper levelWrapper, long seed, SeedTerrainSolver solver, SeedBiomeTable biomeTable, @Nullable ISeedStructureFinder structureFinder)
+	/** 
+	 * @param structureFinder if null the terrain won't have any structures 
+	 * @param saveFolder if null everything is calculated again after joining
+	 */
+	public SeedTerrain(
+		IClientLevelWrapper levelWrapper, long seed, SeedTerrainSolver solver, SeedBiomeTable biomeTable, 
+		@Nullable ISeedStructureFinder structureFinder, @Nullable File saveFolder)
 	{
-		this.buildingCache = new SeedBuildingCache(structureFinder);
+		if (saveFolder != null)
+		{
+			// biomes are saved as indexes, so the order is important
+			String description = SingletonInjector.INSTANCE.get(IVersionConstants.class).getMinecraftVersion() + "|" + String.join(",", biomeTable.getBiomeNames());
+			this.savedTerrain = new SeedTerrainCache(saveFolder, SeedTerrainCache.createKey(seed, description));
+		}
+		else
+		{
+			this.savedTerrain = null;
+		}
+		this.buildingCache = new SeedBuildingCache(structureFinder, this.savedTerrain,
+			(name) -> WRAPPER_FACTORY.deserializeBlockStateWrapperOrGetDefault(name, levelWrapper));
 		this.levelWrapper = levelWrapper;
 		this.solver = solver;
 		this.biomeTable = biomeTable;
@@ -231,28 +252,66 @@ public final class SeedTerrain implements ISeedTerrain
 	
 	Area calculate(int minBlockX, int minBlockZ, int step, int sizeX, int sizeZ)
 	{
+		Area area = this.getArea(sizeX * sizeZ);
+		this.solve(area, minBlockX, minBlockZ, step, sizeX, sizeZ);
+		this.calculatePatches(area, minBlockX, minBlockZ, step, sizeX, sizeZ);
+		return area;
+	}
+	/** 
+	 * The same for a whole section, which is only calculated if it wasn't saved yet. 
+	 * @param width in columns, only one width can be used
+	 */
+	Area calculateSection(long pos, int minBlockX, int minBlockZ, int step, int width)
+	{
+		int size = width * width;
+		Area area = this.getArea(size);
+		if (this.savedTerrain == null)
+		{
+			this.solve(area, minBlockX, minBlockZ, step, width, width);
+		}
+		else if (!this.savedTerrain.loadTerrain(pos, step, area.grid.height, area.biome, size))
+		{
+			this.solve(area, minBlockX, minBlockZ, step, width, width);
+			SeedTerrainCache.roundHeights(area.grid.height, size, step);
+			this.savedTerrain.saveTerrain(pos, step, area.grid.height, area.biome, size);
+		}
+		this.calculatePatches(area, minBlockX, minBlockZ, step, width, width);
+		return area;
+	}
+	
+	private Area getArea(int size)
+	{
 		Area area = this.areaRef.get();
-		int size = sizeX * sizeZ;
+		area.grid.ensureCapacity(size);
 		if (area.patch.length < size)
 		{
 			area.patch = new float[size];
 			area.biome = new int[size];
 		}
-		
-		this.solver.solve(area.grid, minBlockX, minBlockZ, step, sizeX, sizeZ);
-		
+		return area;
+	}
+	/** calculates the height and the biome of each column */
+	private void solve(Area area, int minBlockX, int minBlockZ, int step, int sizeX, int sizeZ)
+	{
+		SeedTerrainSolver.Grid grid = area.grid;
+		this.solver.solve(grid, minBlockX, minBlockZ, step, sizeX, sizeZ);
+		for (int i = 0; i < sizeX * sizeZ; i++)
+		{
+			area.biome[i] = this.biomeTable.getBiome(grid.temperature[i], grid.vegetation[i], grid.continents[i], grid.erosion[i], grid.ridges[i]);
+		}
+	}
+	private void calculatePatches(Area area, int minBlockX, int minBlockZ, int step, int sizeX, int sizeZ)
+	{
+		int size = sizeX * sizeZ;
 		Arrays.fill(area.patch, 0, size, 0.0f);
 		double frequency = 1.0 / Math.max(24, step * 2);
 		this.patchNoise.addSlice(area.patch, sizeX, sizeZ, minBlockX * frequency, minBlockZ * frequency, step * frequency, 1.0f, area.row);
 		
-		SeedTerrainSolver.Grid grid = area.grid;
 		for (int i = 0; i < size; i++)
 		{
-			area.biome[i] = this.biomeTable.getBiome(grid.temperature[i], grid.vegetation[i], grid.continents[i], grid.erosion[i], grid.ridges[i]);
 			// the values of the noise are somewhat normally distributed, but all the blocks should be as common as intended
 			area.patch[i] = 1.0f / (1.0f + (float) Math.exp(area.patch[i] * -6.0f));
 		}
-		return area;
 	}
 	
 	/** @param patch see {@link Area#patch} */
@@ -293,7 +352,14 @@ public final class SeedTerrain implements ISeedTerrain
 	public void setBuildingListener(LongConsumer listener) { this.buildingCache.onBuildingsFound = listener; }
 	
 	@Override
-	public void close() { this.buildingCache.close(); }
+	public void close()
+	{
+		this.buildingCache.close();
+		if (this.savedTerrain != null)
+		{
+			this.savedTerrain.close();
+		}
+	}
 	
 	public static boolean showTrees() { return Config.Client.SeedTerrain.distantTrees.get(); }
 	

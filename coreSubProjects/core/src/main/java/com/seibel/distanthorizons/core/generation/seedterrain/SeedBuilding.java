@@ -36,7 +36,7 @@ public final class SeedBuilding
 	public final IBlockStateWrapper roofBlock;
 	public final ERoof roof;
 	/** true if this stands on the terrain, no matter what the Y positions are */
-	private final boolean onSurface;
+	final boolean onSurface;
 	
 	
 	

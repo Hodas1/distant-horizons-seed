@@ -24,6 +24,8 @@ import com.seibel.distanthorizons.coreapi.interfaces.dependencyInjection.IBindab
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.File;
+
 /**
  * Provides hidden server levels that use the same seed as the multiplayer
  * server the player is connected to, so terrain the server hasn't
@@ -59,9 +61,12 @@ public interface ISeedWorldProvider extends IBindable
 	@NotNull
 	IServerLevelWrapper getOrCreateServerLevel(@NotNull IClientLevelWrapper clientLevelWrapper) throws Exception;
 	
-	/** @return null if this level's terrain can't be calculated directly from the seed */
+	/** 
+	 * @param saveFolder calculated terrain can be saved here
+	 * @return null if this level's terrain can't be calculated directly from the seed 
+	 */
 	@Nullable
-	ISeedTerrain createSeedTerrain(@NotNull IClientLevelWrapper clientLevelWrapper);
+	ISeedTerrain createSeedTerrain(@NotNull IClientLevelWrapper clientLevelWrapper, @NotNull File saveFolder);
 	
 	/** @return how many generation tasks may run at once right now, 0 if nothing should be generated */
 	int getMaxConcurrentTasks();

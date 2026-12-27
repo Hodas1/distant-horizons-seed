@@ -20,6 +20,7 @@ package com.seibel.distanthorizons.core.generation.seedterrain;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import com.seibel.distanthorizons.core.pos.DhSectionPos;
+import com.seibel.distanthorizons.core.wrapperInterfaces.block.IBlockStateWrapper;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
@@ -28,6 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.function.LongConsumer;
 
 /**
@@ -44,6 +46,10 @@ final class SeedBuildingCache
 	/** null if structures aren't supported */
 	@Nullable
 	private final ISeedStructureFinder finder;
+	/** null if nothing should be saved */
+	@Nullable
+	private final SeedTerrainCache savedTerrain;
+	private final Function<String, IBlockStateWrapper> blockGetter;
 	private final ConcurrentHashMap<Long, List<SeedBuilding>> buildingsByPos = new ConcurrentHashMap<>();
 	private final ThreadPoolExecutor executor;
 	private volatile boolean failed = false;
@@ -54,9 +60,11 @@ final class SeedBuildingCache
 	
 	
 	
-	SeedBuildingCache(@Nullable ISeedStructureFinder finder)
+	SeedBuildingCache(@Nullable ISeedStructureFinder finder, @Nullable SeedTerrainCache savedTerrain, Function<String, IBlockStateWrapper> blockGetter)
 	{
 		this.finder = finder;
+		this.savedTerrain = savedTerrain;
+		this.blockGetter = blockGetter;
 		this.executor = new ThreadPoolExecutor(1, 1, 5L, TimeUnit.SECONDS, new NewestFirstQueue(), (runnable) ->
 		{
 			Thread thread = new Thread(runnable, "DH-Seed Structure Finder");
@@ -86,6 +94,15 @@ final class SeedBuildingCache
 		{
 			this.buildingsByPos.clear();
 		}
+		if (this.savedTerrain != null)
+		{
+			buildings = this.savedTerrain.loadBuildings(pos, this.blockGetter);
+			if (buildings != null)
+			{
+				this.buildingsByPos.put(pos, buildings);
+				return buildings;
+			}
+		}
 		if (this.buildingsByPos.putIfAbsent(pos, Collections.emptyList()) == null)
 		{
 			this.executor.execute(() -> this.find(pos));
@@ -103,6 +120,11 @@ final class SeedBuildingCache
 		{
 			List<SeedBuilding> buildings = this.finder.getBuildings(
 				DhSectionPos.getMinCornerBlockX(pos), DhSectionPos.getMinCornerBlockZ(pos), DhSectionPos.getBlockWidth(pos));
+			// the search may be incomplete if it was stopped
+			if (this.savedTerrain != null && !this.executor.isShutdown())
+			{
+				this.savedTerrain.saveBuildings(pos, buildings);
+			}
 			if (buildings.isEmpty())
 			{
 				return;

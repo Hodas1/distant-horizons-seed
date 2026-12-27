@@ -166,6 +166,7 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 		{
 			throw new IOException("unable to create save folder at ["+saveFolder.getPath()+"]. If you're on Windows you may need to enable long file paths.");
 		}
+		saveStructure.onSaveFolderUsed(saveFolder);
 		
 		this.levelWrapper = clientLevelWrapper;
 		this.levelWrapper.setDhLevel(this);
@@ -201,7 +202,7 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 		this.remoteDataSourceProvider.setUsingSeedGeneration(this.shouldUseSeedGeneration());
 		if (seedAvailable)
 		{
-			this.remoteDataSourceProvider.setSeedTerrain(this.seedWorldProvider.createSeedTerrain(this.levelWrapper));
+			this.remoteDataSourceProvider.setSeedTerrain(this.seedWorldProvider.createSeedTerrain(this.levelWrapper, (fullDataSaveDirOverride != null) ? fullDataSaveDirOverride : saveFolder));
 		}
 		this.clientside = new ClientLevelModule(this);
 		ISeedTerrain seedTerrain = this.remoteDataSourceProvider.getSeedTerrain();

@@ -36,5 +36,8 @@ public interface ISaveStructure extends AutoCloseable
 	
 	File getPre23SaveFolder(ILevelWrapper levelWrapper);
 	
+	/** Called once a level's save folder exists */
+	default void onSaveFolderUsed(File saveFolder) { }
+	
 }
 
