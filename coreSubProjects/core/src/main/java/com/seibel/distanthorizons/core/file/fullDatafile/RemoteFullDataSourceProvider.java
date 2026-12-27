@@ -41,6 +41,7 @@ import com.seibel.distanthorizons.core.util.LodUtil;
 import com.seibel.distanthorizons.core.render.PlayerMotion;
 import com.seibel.distanthorizons.core.util.WorldGenUtil;
 import com.seibel.distanthorizons.core.enums.EDhDirection;
+import com.seibel.distanthorizons.core.generation.seedterrain.ISeedTerrain;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrain;
 import com.seibel.distanthorizons.core.multiplayer.shared.SharedTerrainLevel;
 import com.seibel.distanthorizons.core.util.objects.pooling.PhantomArrayList.PhantomArrayListCheckout;
@@ -74,8 +75,8 @@ public class RemoteFullDataSourceProvider extends GeneratedFullDataSourceProvide
 	public void setUsingSeedGeneration(boolean usingSeedGeneration) { this.usingSeedGeneration = usingSeedGeneration; }
 	/** if present terrain that's farther away doesn't have to be generated or saved */
 	@Nullable
-	private volatile SeedTerrain seedTerrain = null;
-	public void setSeedTerrain(@Nullable SeedTerrain seedTerrain) { this.seedTerrain = seedTerrain; }
+	private volatile ISeedTerrain seedTerrain = null;
+	public void setSeedTerrain(@Nullable ISeedTerrain seedTerrain) { this.seedTerrain = seedTerrain; }
 	
 	/** null if the server doesn't share terrain between players */
 	@Nullable
@@ -264,14 +265,14 @@ public class RemoteFullDataSourceProvider extends GeneratedFullDataSourceProvide
 	
 	@Override
 	@Nullable
-	public SeedTerrain getSeedTerrain() { return this.usingSeedGeneration ? this.seedTerrain : null; }
+	public ISeedTerrain getSeedTerrain() { return this.usingSeedGeneration ? this.seedTerrain : null; }
 	
 	@Override
 	@Nullable
 	public FullDataSourceV2 getForRendering(long pos)
 	{
 		FullDataSourceV2 dataSource = this.get(pos);
-		SeedTerrain terrain = this.getSeedTerrain();
+		ISeedTerrain terrain = this.getSeedTerrain();
 		if (dataSource != null && terrain != null)
 		{
 			terrain.fillMissingColumns(dataSource, null);
@@ -283,7 +284,7 @@ public class RemoteFullDataSourceProvider extends GeneratedFullDataSourceProvide
 	public FullDataSourceV2 getAdjForRendering(long pos, EDhDirection direction)
 	{
 		FullDataSourceV2 dataSource = this.getAdjForDirection(pos, direction);
-		SeedTerrain terrain = this.getSeedTerrain();
+		ISeedTerrain terrain = this.getSeedTerrain();
 		if (dataSource != null && terrain != null)
 		{
 			terrain.fillMissingColumns(dataSource, direction);

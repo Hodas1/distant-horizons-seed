@@ -768,7 +768,7 @@ public final class SeedMeshBuilder
 			/ (1.0f + slopeX + slopeZ);
 	}
 	
-	private static int multiply(int color, float brightness)
+	static int multiply(int color, float brightness)
 	{
 		return ColorUtil.argbToInt(ColorUtil.getAlpha(color),
 			Math.min(255, (int) (ColorUtil.getRed(color) * brightness)),

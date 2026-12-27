@@ -21,6 +21,9 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.function.DoubleSupplier;
+import java.util.function.IntUnaryOperator;
+import java.util.function.Supplier;
 
 /**
  * The parts of Minecraft's (1.18+) noise that decide the shape of the overworld, without needing any Minecraft code. <br><br>
@@ -154,18 +157,22 @@ public final class SeedNoise
 		/** twice as long as necessary so the index doesn't need to be wrapped as often */
 		private final byte[] permutations = new byte[512];
 		
-		public Octave(Random random)
+		public Octave(Random random) { this(random::nextDouble, random::nextInt); }
+		/** The Nether still uses the same random numbers as before Minecraft 1.18 */
+		public Octave(java.util.Random legacyRandom) { this(legacyRandom::nextDouble, legacyRandom::nextInt); }
+		/** @param nextInt returns a random number between 0 and the given number (exclusive) */
+		private Octave(DoubleSupplier nextDouble, IntUnaryOperator nextInt)
 		{
-			this.offsetX = random.nextDouble() * 256.0;
-			this.offsetY = random.nextDouble() * 256.0;
-			this.offsetZ = random.nextDouble() * 256.0;
+			this.offsetX = nextDouble.getAsDouble() * 256.0;
+			this.offsetY = nextDouble.getAsDouble() * 256.0;
+			this.offsetZ = nextDouble.getAsDouble() * 256.0;
 			for (int i = 0; i < 256; i++)
 			{
 				this.permutations[i] = (byte) i;
 			}
 			for (int i = 0; i < 256; i++)
 			{
-				int swapIndex = i + random.nextInt(256 - i);
+				int swapIndex = i + nextInt.applyAsInt(256 - i);
 				byte old = this.permutations[i];
 				this.permutations[i] = this.permutations[swapIndex];
 				this.permutations[swapIndex] = old;
@@ -487,14 +494,57 @@ public final class SeedNoise
 		}
 	}
 	
-	/** The 3D noise that makes the difference between smooth hills and natural looking terrain. */
+	/** Decides which biome the Nether has, can be the temperature or the vegetation. */
+	public static final class NetherBiome
+	{
+		private static final int OCTAVES = 2;
+		/** the first octave is this many times as large as one with a frequency of 1 */
+		private static final int FIRST_OCTAVE = 7;
+		private static final double SECOND_SCALE = 1.0181268882175227;
+		private static final float FIRST_AMPLITUDE = (float) ((2.0 / 3.0) * (1.0 / 6.0) / (0.1 * 1.5));
+		/** random numbers used by a single octave */
+		private static final int NUMBERS_PER_OCTAVE = 262;
+		
+		/** the ones of the first stack, then the ones of the second one */
+		private final Octave[] octaves = new Octave[OCTAVES * 2];
+		
+		/** @param offset 0 for the temperature, 1 for the vegetation */
+		public NetherBiome(long seed, int offset)
+		{
+			java.util.Random random = new java.util.Random(seed + offset);
+			for (int stack = 0; stack < 2; stack++)
+			{
+				// the smaller octaves aren't used but still need their random numbers
+				for (int i = 0; i < (FIRST_OCTAVE + 1 - OCTAVES) * NUMBERS_PER_OCTAVE; i++)
+				{
+					random.nextInt();
+				}
+				for (int octave = OCTAVES - 1; octave >= 0; octave--)
+				{
+					this.octaves[stack * OCTAVES + octave] = new Octave(random);
+				}
+			}
+		}
+		
+		/** All positions are in Minecraft's biome resolution, a quarter of a block position. */
+		public void fillSlice(float[] out, int sizeX, int sizeZ, double minX, double minZ, double step, Row row)
+		{
+			java.util.Arrays.fill(out, 0, sizeX * sizeZ, 0.0f);
+			for (int i = 0; i < this.octaves.length; i++)
+			{
+				int octave = i % OCTAVES;
+				double frequency = Math.pow(2.0, octave - FIRST_OCTAVE) * (i < OCTAVES ? 1.0 : SECOND_SCALE);
+				this.octaves[i].addSlice(out, sizeX, sizeZ, minX * frequency, minZ * frequency, step * frequency, FIRST_AMPLITUDE / (1 << octave), row);
+			}
+		}
+	}
+	
+	/** The 3D noise that makes the difference between smooth hills and natural looking terrain, all of the Nether is made of it. */
 	public static final class Blended
 	{
-		private static final double SCALE_XZ = 684.412 * 0.25;
-		private static final double SCALE_Y = 684.412 * 0.125;
+		private static final double SCALE = 684.412;
+		private static final double SCALE_XZ = SCALE * 0.25;
 		private static final double MAIN_FACTOR_XZ = 80.0;
-		private static final double MAIN_FACTOR_Y = 160.0;
-		private static final double SMEAR = SCALE_Y * 8.0;
 		
 		private static final int LIMIT_OCTAVES = 16;
 		private static final int MAIN_OCTAVES = 8;
@@ -504,19 +554,34 @@ public final class SeedNoise
 		private final Octave[] max;
 		private final Octave[] main;
 		
-		public Blended(RandomFactory worldRandom)
+		private final double scaleY;
+		private final double mainFactorY;
+		private final double smear;
+		
+		/** the Overworld's noise */
+		public Blended(RandomFactory worldRandom) { this(createOctaves(worldRandom.fromName("minecraft:terrain")), 0.125, 160.0); }
+		private static Supplier<Octave> createOctaves(Random random) { return () -> new Octave(random); }
+		
+		private Blended(Supplier<Octave> nextOctave, double scaleY, double mainFactorY)
 		{
-			Random random = worldRandom.fromName("minecraft:terrain");
-			this.min = create(random, LIMIT_OCTAVES);
-			this.max = create(random, LIMIT_OCTAVES);
-			this.main = create(random, MAIN_OCTAVES);
+			this.min = create(nextOctave, LIMIT_OCTAVES);
+			this.max = create(nextOctave, LIMIT_OCTAVES);
+			this.main = create(nextOctave, MAIN_OCTAVES);
+			this.scaleY = SCALE * scaleY;
+			this.mainFactorY = mainFactorY;
+			this.smear = this.scaleY * 8.0;
 		}
-		private static Octave[] create(Random random, int count)
+		public static Blended createForNether(long seed)
+		{
+			java.util.Random random = new java.util.Random(seed);
+			return new Blended(() -> new Octave(random), 0.375, 60.0);
+		}
+		private static Octave[] create(Supplier<Octave> nextOctave, int count)
 		{
 			Octave[] octaves = new Octave[count];
 			for (int i = 0; i < count; i++)
 			{
-				octaves[i] = new Octave(random);
+				octaves[i] = nextOctave.get();
 			}
 			return octaves;
 		}
@@ -548,7 +613,7 @@ public final class SeedNoise
 		public void fillRow(float[] out, int[] columns, int count, int blockX, int blockY, int minBlockZ, int step, int firstLimitOctave, int firstMainOctave, RowBuffer buffer)
 		{
 			double x = blockX * SCALE_XZ;
-			double y = blockY * SCALE_Y;
+			double y = blockY * this.scaleY;
 			double z = minBlockZ * SCALE_XZ;
 			double stepZ = step * SCALE_XZ;
 			
@@ -558,8 +623,8 @@ public final class SeedNoise
 			{
 				float strength = 1 << octave;
 				double frequencyXZ = 1.0 / strength / MAIN_FACTOR_XZ;
-				double frequencyY = 1.0 / strength / MAIN_FACTOR_Y;
-				this.main[octave].addRow(main, columns, count, x * frequencyXZ, y * frequencyY, z * frequencyXZ, stepZ * frequencyXZ, SMEAR * frequencyY, y * frequencyY, strength / 10.0f, buffer.row);
+				double frequencyY = 1.0 / strength / this.mainFactorY;
+				this.main[octave].addRow(main, columns, count, x * frequencyXZ, y * frequencyY, z * frequencyXZ, stepZ * frequencyXZ, this.smear * frequencyY, y * frequencyY, strength / 10.0f, buffer.row);
 			}
 			
 			java.util.Arrays.fill(out, 0, count, 0.0f);
@@ -588,7 +653,7 @@ public final class SeedNoise
 				{
 					float strength = 1 << octave;
 					double frequency = 1.0 / strength;
-					octaves[octave].addRow(sum, buffer.columns, usedCount, x * frequency, y * frequency, z * frequency, stepZ * frequency, SMEAR * frequency, y * frequency, strength / 65536.0f, buffer.row);
+					octaves[octave].addRow(sum, buffer.columns, usedCount, x * frequency, y * frequency, z * frequency, stepZ * frequency, this.smear * frequency, y * frequency, strength / 65536.0f, buffer.row);
 				}
 				for (int i = 0; i < usedCount; i++)
 				{
@@ -607,15 +672,15 @@ public final class SeedNoise
 		public float get(int blockX, int blockY, int blockZ, int firstLimitOctave, int firstMainOctave)
 		{
 			double x = blockX * SCALE_XZ;
-			double y = blockY * SCALE_Y;
+			double y = blockY * this.scaleY;
 			double z = blockZ * SCALE_XZ;
 			
 			// the largest octaves decide in most cases
 			// which means the smaller ones aren't needed
 			double mainX = x / MAIN_FACTOR_XZ;
-			double mainY = y / MAIN_FACTOR_Y;
+			double mainY = y / this.mainFactorY;
 			double mainZ = z / MAIN_FACTOR_XZ;
-			double mainSmear = SMEAR / MAIN_FACTOR_Y;
+			double mainSmear = this.smear / this.mainFactorY;
 			float mainSum = 0;
 			for (int octave = MAIN_OCTAVES - 1; octave >= firstMainOctave; octave--)
 			{
@@ -638,11 +703,11 @@ public final class SeedNoise
 				double frequency = 1.0 / strength;
 				if (blend < 1.0f)
 				{
-					minSum += strength * this.min[octave].getSmeared(x * frequency, y * frequency, z * frequency, SMEAR * frequency, y * frequency);
+					minSum += strength * this.min[octave].getSmeared(x * frequency, y * frequency, z * frequency, this.smear * frequency, y * frequency);
 				}
 				if (blend > 0.0f)
 				{
-					maxSum += strength * this.max[octave].getSmeared(x * frequency, y * frequency, z * frequency, SMEAR * frequency, y * frequency);
+					maxSum += strength * this.max[octave].getSmeared(x * frequency, y * frequency, z * frequency, this.smear * frequency, y * frequency);
 				}
 			}
 			minSum /= 512.0f;

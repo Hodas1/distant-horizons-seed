@@ -21,7 +21,7 @@ import com.seibel.distanthorizons.core.wrapperInterfaces.worldGeneration.ISeedWo
 
 #if MC_VER < MC_1_20_1
 
-import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrain;
+import com.seibel.distanthorizons.core.generation.seedterrain.ISeedTerrain;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IServerLevelWrapper;
 
@@ -35,7 +35,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 	@Override
 	public IServerLevelWrapper getOrCreateServerLevel(IClientLevelWrapper clientLevelWrapper) { throw new UnsupportedOperationException(); }
 	@Override
-	public SeedTerrain createSeedTerrain(IClientLevelWrapper clientLevelWrapper) { return null; }
+	public ISeedTerrain createSeedTerrain(IClientLevelWrapper clientLevelWrapper) { return null; }
 	@Override
 	public int getMaxConcurrentTasks() { return 1; }
 	@Override
@@ -60,8 +60,11 @@ import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import com.mojang.datafixers.util.Pair;
 import com.seibel.distanthorizons.core.generation.seedterrain.ISeedStructureFinder;
+import com.seibel.distanthorizons.core.generation.seedterrain.ISeedTerrain;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedBiomeTable;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedBuilding;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedNether;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedNetherSolver;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedSurface;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrain;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrainSolver;
@@ -196,7 +199,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 		ClientPacketListener connection = Minecraft.getInstance().getConnection();
 		if (connection == null
 			|| this.seedByConnection.containsKey(connection)
-			// the other dimensions can't be calculated
+			// the terrain of the other dimensions isn't compared, but the seed is still known after changing the dimension
 			|| getDimension(clientLevelWrapper) != Level.OVERWORLD)
 		{
 			return true;
@@ -240,7 +243,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 		return dimension == Level.OVERWORLD || dimension == Level.NETHER || dimension == Level.END;
 		#else
 		// the others need DhRoughSurfaceGenerator
-		return dimension == Level.OVERWORLD;
+		return dimension == Level.OVERWORLD || dimension == Level.NETHER;
 		#endif
 	}
 	
@@ -469,15 +472,20 @@ public class SeedWorldProvider implements ISeedWorldProvider
 	
 	@Override
 	@Nullable
-	public SeedTerrain createSeedTerrain(@NotNull IClientLevelWrapper clientLevelWrapper)
+	public ISeedTerrain createSeedTerrain(@NotNull IClientLevelWrapper clientLevelWrapper)
 	{
-		// the other dimensions use different formulas
-		if (getDimension(clientLevelWrapper) != Level.OVERWORLD)
+		// the End uses a different formula
+		ResourceKey<Level> dimension = getDimension(clientLevelWrapper);
+		if (dimension != Level.OVERWORLD && dimension != Level.NETHER)
 		{
 			return null;
 		}
 		ClientLevel clientLevel = (ClientLevel) clientLevelWrapper.getWrappedMcObject();
 		int minY = #if MC_VER < MC_1_21_3 clientLevel.getMinBuildHeight() #else clientLevel.getMinY() #endif;
+		if (dimension == Level.NETHER)
+		{
+			return this.createSeedNether(clientLevelWrapper, minY, clientLevel.getHeight());
+		}
 		if (minY != SeedTerrainSolver.MIN_Y
 			|| minY + clientLevel.getHeight() != SeedTerrainSolver.MAX_Y)
 		{
@@ -500,6 +508,29 @@ public class SeedWorldProvider implements ISeedWorldProvider
 		catch (Exception e)
 		{
 			LOGGER.error("Unable to calculate terrain directly from the seed, the slower generator will be used instead. Error: ["+e.getMessage()+"].", e);
+			return null;
+		}
+	}
+	@Nullable
+	private ISeedTerrain createSeedNether(IClientLevelWrapper clientLevelWrapper, int minY, int height)
+	{
+		if (minY != 0 || height < SeedNetherSolver.TOP_Y)
+		{
+			LOGGER.info("The Nether can't be calculated from the seed because it has a different height than vanilla's.");
+			return null;
+		}
+		
+		try
+		{
+			long seed = this.findSeed(clientLevelWrapper)
+				.orElseThrow(() -> new IllegalStateException("No matching seed configured."));
+			ISeedTerrain terrain = new SeedNether(clientLevelWrapper, seed, SeedNetherSolver.create(seed, SeedWorldProvider::openGameFile));
+			LOGGER.info("The Nether will be calculated directly from the seed.");
+			return terrain;
+		}
+		catch (Exception e)
+		{
+			LOGGER.error("Unable to calculate the Nether directly from the seed, the slower generator will be used instead. Error: ["+e.getMessage()+"].", e);
 			return null;
 		}
 	}

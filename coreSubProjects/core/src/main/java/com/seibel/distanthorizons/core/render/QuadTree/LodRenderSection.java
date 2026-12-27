@@ -35,8 +35,7 @@ import com.seibel.distanthorizons.core.dataObjects.transformers.FullDataToRender
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.enums.EDhDirection;
 import com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataSourceProviderV2;
-import com.seibel.distanthorizons.core.generation.seedterrain.SeedMeshBuilder;
-import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrain;
+import com.seibel.distanthorizons.core.generation.seedterrain.ISeedTerrain;
 import com.seibel.distanthorizons.core.level.IDhClientLevel;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
@@ -273,16 +272,16 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 		
 		// unexplored terrain can be created without any LOD data
 		int dataDetailLevel = DhSectionPos.getDetailLevel(this.pos) - DhSectionPos.SECTION_MINIMUM_DETAIL_LEVEL;
-		SeedTerrain seedTerrain = this.fullDataSourceProvider.getSeedTerrain();
+		ISeedTerrain seedTerrain = this.fullDataSourceProvider.getSeedTerrain();
 		if (seedTerrain != null
-			&& dataDetailLevel >= SeedMeshBuilder.MIN_DATA_DETAIL_LEVEL
+			&& seedTerrain.canBuildMesh(dataDetailLevel)
 			&& this.fullDataSourceProvider.onlyHasSeedTerrain(this.pos))
 		{
 			boolean enableTransparency = Config.Client.Advanced.Graphics.Quality.transparency.get() == EDhApiTransparency.COMPLETE;
 			LodQuadBuilder lodQuadBuilder = LodQuadBuilder.getBuilder(enableTransparency, this.clientLevelWrapper, renderDefinition);
 			try
 			{
-				SeedMeshBuilder.build(seedTerrain, this.pos, lodQuadBuilder);
+				seedTerrain.buildMesh(this.pos, lodQuadBuilder);
 				this.pendingCoverage = FULL_COVERAGE;
 				return lodQuadBuilder;
 			}

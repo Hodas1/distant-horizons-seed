@@ -20,6 +20,7 @@
 package com.seibel.distanthorizons.core.level;
 
 import com.google.common.cache.CacheBuilder;
+import com.seibel.distanthorizons.core.util.LodUtil;
 import com.seibel.distanthorizons.core.util.WorldGenUtil;
 import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.config.eventHandlers.IgnoredDimensionCsvHandler;
@@ -28,7 +29,7 @@ import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.enums.MinecraftTextFormat;
 import com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataSourceProviderV2;
 import com.seibel.distanthorizons.core.file.fullDatafile.RemoteFullDataSourceProvider;
-import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrain;
+import com.seibel.distanthorizons.core.generation.seedterrain.ISeedTerrain;
 import com.seibel.distanthorizons.core.file.structure.ISaveStructure;
 import com.seibel.distanthorizons.core.generation.SeedWorldGenerator;
 import com.seibel.distanthorizons.core.generation.queues.RemoteWorldRetrievalQueue;
@@ -190,7 +191,7 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 		if (seedAvailable)
 		{
 			FullDataSourceV2DTO.keepOldGenerationSteps = true;
-			WorldGenUtil.seedMaxRegenDistanceInBlocks = this.seedWorldProvider.getMaxDetailedDistanceInBlocks();
+			WorldGenUtil.seedMaxRegenDistanceInBlocks = this.getMaxDetailedDistanceInBlocks();
 			LOGGER.info("A matching seed is configured for ["+this.levelWrapper.getDhIdentifier()+"], unexplored terrain will be generated locally.");
 		}
 		
@@ -203,7 +204,7 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 			this.remoteDataSourceProvider.setSeedTerrain(this.seedWorldProvider.createSeedTerrain(this.levelWrapper));
 		}
 		this.clientside = new ClientLevelModule(this);
-		SeedTerrain seedTerrain = this.remoteDataSourceProvider.getSeedTerrain();
+		ISeedTerrain seedTerrain = this.remoteDataSourceProvider.getSeedTerrain();
 		if (seedTerrain != null)
 		{
 			seedTerrain.setBuildingListener(this.clientside::reloadPos);
@@ -321,6 +322,16 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 		}
 	}
 	
+	/** farther away terrain is only calculated, see {@link ISeedWorldProvider#getMaxDetailedDistanceInBlocks} */
+	private int getMaxDetailedDistanceInBlocks()
+	{
+		int distance = Objects.requireNonNull(this.seedWorldProvider).getMaxDetailedDistanceInBlocks();
+		// there are always walls in the way, so nobody can see as far as in the Overworld
+		return this.levelWrapper.hasCeiling()
+			? Math.min(distance, Config.Client.SeedTerrain.netherDetailedDistanceInChunks.get() * LodUtil.CHUNK_WIDTH)
+			: distance;
+	}
+	
 	@Override
 	public boolean shouldDoWorldGen()
 	{
@@ -342,7 +353,7 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 		if (useSeedGeneration)
 		{
 			// can be changed in the settings at any time
-			WorldGenUtil.seedMaxRegenDistanceInBlocks = Objects.requireNonNull(this.seedWorldProvider).getMaxDetailedDistanceInBlocks();
+			WorldGenUtil.seedMaxRegenDistanceInBlocks = this.getMaxDetailedDistanceInBlocks();
 			return this.seedWorldProvider.canGenerateFully()
 				&& Config.Common.WorldGenerator.generatorPlan.get().generationEnabled
 				&& MC_CLIENT.getWrappedClientLevel() == this.levelWrapper
@@ -589,7 +600,7 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 		
 		this.levelWrapper.setDhLevel(null);
 		this.clientside.close();
-		SeedTerrain seedTerrain = this.remoteDataSourceProvider.getSeedTerrain();
+		ISeedTerrain seedTerrain = this.remoteDataSourceProvider.getSeedTerrain();
 		if (seedTerrain != null)
 		{
 			seedTerrain.close();

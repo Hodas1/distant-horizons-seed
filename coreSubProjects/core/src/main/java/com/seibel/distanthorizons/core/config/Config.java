@@ -129,6 +129,14 @@ public class Config
 					+ "")
 				.build();
 			
+			public static ConfigEntry<Integer> netherDetailedDistanceInChunks = new ConfigEntry.Builder<Integer>()
+				.setMinDefaultMax(0, 32, 4096)
+				.comment(""
+					+ "The same as the detailed distance, but for the Nether. The lower one of the two is used there. \n"
+					+ "There are always walls in the way, so fully generating more only uses CPU and disk space. \n"
+					+ "")
+				.build();
+			
 			public static ConfigEntry<Boolean> distantTrees = new ConfigEntry.Builder<Boolean>()
 				.set(true)
 				.comment(""

@@ -170,7 +170,7 @@ public final class SeedTerrainSolver
 	}
 	private static boolean isSpline(Object json) { return json instanceof Map && ((Map<?, ?>) json).containsKey("spline"); }
 	
-	private static Object readJson(Function<String, InputStream> gameFiles, String path)
+	static Object readJson(Function<String, InputStream> gameFiles, String path)
 	{
 		try (InputStream stream = gameFiles.apply(path))
 		{
