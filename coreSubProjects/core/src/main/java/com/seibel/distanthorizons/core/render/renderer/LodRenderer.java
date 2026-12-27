@@ -538,6 +538,9 @@ public class LodRenderer implements IDebugRenderable
 				genericRenderer.postRender(renderEventParam);
 			}
 			
+			profiler.popPush("finish rendering");
+			genericRenderer.finishRendering(renderEventParam);
+			
 			//#endregion
 			
 			

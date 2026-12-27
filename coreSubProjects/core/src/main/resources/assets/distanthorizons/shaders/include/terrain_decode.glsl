@@ -68,6 +68,26 @@ void dh_readRecord(int recordIndex, out uvec4 firstWords, out uvec4 lastWords)
 #endif
 }
 
+// the same as SharedTerrainBuffer.RECORDS_PER_PAGE
+const int DH_RECORDS_PER_PAGE = 256;
+
+/** the block position that's stored in front of each page of a shared buffer, see SharedTerrainBuffer */
+ivec3 dh_readSectionPosition(int vertexIndex)
+{
+	int recordIndex = (vertexIndex >> 2) & ~(DH_RECORDS_PER_PAGE - 1);
+#ifdef DH_RGBA8_TEXEL_BUFFERS
+	int firstTexel = recordIndex * 8 + 3;
+	return ivec3(
+		int(dh_unpackRgba8Word(texelFetch(uQuadRecords, firstTexel))),
+		int(dh_unpackRgba8Word(texelFetch(uQuadRecords, firstTexel + 1))),
+		int(dh_unpackRgba8Word(texelFetch(uQuadRecords, firstTexel + 2))));
+#else
+	return ivec3(
+		int(texelFetch(uQuadRecords, recordIndex * 2).w),
+		ivec2(texelFetch(uQuadRecords, recordIndex * 2 + 1).xy));
+#endif
+}
+
 /** one corner's 4 words of a model quad table entry */
 uvec4 dh_readModelCorner(int entryIndex, int corner)
 {

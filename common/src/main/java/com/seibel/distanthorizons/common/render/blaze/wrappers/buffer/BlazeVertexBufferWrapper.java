@@ -61,6 +61,8 @@ public class BlazeVertexBufferWrapper implements IDhApiVertexBufferWrapper
 	
 	private GpuBuffer indexGpuBuffer = null;
 	private static GpuBuffer GLOBAL_INDEX_GPU_BUFFER = null;
+	/** null if it isn't supported or hasn't been created yet */
+	public static GpuBuffer getGlobalIndexGpuBuffer() { return GLOBAL_INDEX_GPU_BUFFER; }
 	public GpuBuffer getIndexGpuBuffer()
 	{
 		if (MC_RENDER.useSingleIbo())

@@ -1001,6 +1001,15 @@ public class Config
 							+ "Disable this if you see LODs disappearing at the corners of your vision.")
 						.build();
 					
+					public static ConfigEntry<Boolean> skipHiddenTerrain = new ConfigEntry.Builder<Boolean>()
+						.set(true)
+						.comment(""
+							+ "If true LODs that are completely hidden behind mountains and \n"
+							+ "LOD faces that point away from the camera aren't drawn, increasing GPU performance. \n"
+							+ "\n"
+							+ "Disable this if you see LODs disappearing.")
+						.build();
+					
 					public static ConfigEntry<Boolean> disableShadowPassFrustumCulling = new ConfigEntry.Builder<Boolean>()
 						.set(false)
 						.comment(""

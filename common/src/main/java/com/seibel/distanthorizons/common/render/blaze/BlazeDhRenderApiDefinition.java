@@ -14,7 +14,9 @@ import com.seibel.distanthorizons.api.interfaces.render.renderDef.objects.IDhApi
 import com.seibel.distanthorizons.common.render.blaze.objects.BlazeGenericObjectVertexContainer;
 import com.seibel.distanthorizons.common.render.blaze.postProcessing.*;
 import com.seibel.distanthorizons.common.render.blaze.test.BlazeDhTestTriangleRenderer;
+import com.seibel.distanthorizons.common.render.blaze.wrappers.buffer.BlazeSharedTerrainBuffer;
 import com.seibel.distanthorizons.common.render.blaze.wrappers.buffer.BlazeVertexBufferWrapper;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.SharedVertexBuffer;
 import com.seibel.distanthorizons.common.render.blaze.wrappers.buffer.BlazeModelQuadTable;
 import com.seibel.distanthorizons.common.render.blaze.wrappers.texture.BlazeBlockTextureAtlas;
 import com.seibel.distanthorizons.common.render.blaze.wrappers.uniform.BlazeLodUniformBufferWrapper;
@@ -117,7 +119,12 @@ public class BlazeDhRenderApiDefinition extends AbstractDhApiRenderDefinition
 	//===========//
 	//region factories
 	
-	@Override public IDhApiVertexBufferWrapper createVboWrapper(String name) { return new BlazeVertexBufferWrapper(name); }
+	@Override public IDhApiVertexBufferWrapper createVboWrapper(String name) 
+	{ 
+		return BlazeSharedTerrainBuffer.isSupported() 
+			? new SharedVertexBuffer(BlazeSharedTerrainBuffer.POOL) 
+			: new BlazeVertexBufferWrapper(name); 
+	}
 	@Override public IDhApiTerrainContainerUniformBufferWrapper createLodContainerUniformWrapper() { return new BlazeLodUniformBufferWrapper(); }
 	@Override public IDhApiGenericObjectVertexBufferContainer createGenericObjectVboContainer() { return new BlazeGenericObjectVertexContainer(); }
 	

@@ -443,7 +443,11 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 	}
 	
 	@Override 
-	public boolean isRendering() { return this.clientside.isRendering(); }
+	public boolean isRendering() 
+	{ 
+		// can be called by another thread before the constructor is done
+		return this.clientside != null && this.clientside.isRendering(); 
+	}
 	
 	public boolean shouldProcessChunkUpdate(DhChunkPos chunkPos)
 	{

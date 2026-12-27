@@ -465,6 +465,10 @@
     "Disable Frustum Culling",
   "distanthorizons.config.client.advanced.graphics.culling.disableFrustumCulling.@tooltip":
     "If false LODs outside the player's camera \naren't drawn, increasing GPU performance. \n\nIf true all LODs are drawn, even those behind \nthe player's camera, decreasing GPU performance. \n\nDisable this if you see LODs disappearing at the corners of your vision.",
+  "distanthorizons.config.client.advanced.graphics.culling.skipHiddenTerrain":
+    "Skip Hidden Terrain",
+  "distanthorizons.config.client.advanced.graphics.culling.skipHiddenTerrain.@tooltip":
+    "If true LODs that are completely hidden behind mountains and\nLOD faces that point away from the camera aren't drawn, increasing GPU performance.\n\nDisable this if you see LODs disappearing.",
   "distanthorizons.config.client.advanced.graphics.culling.disableShadowPassFrustumCulling":
     "Disable Shadow Pass Frustum Culling",
   "distanthorizons.config.client.advanced.graphics.culling.disableShadowPassFrustumCulling.@tooltip":

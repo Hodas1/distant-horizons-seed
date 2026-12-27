@@ -17,6 +17,10 @@ uniform bool uIsWhiteWorld;
 
 uniform mat4 uCombinedMatrix;
 uniform vec3 uModelOffset;
+// true if the section positions are stored in the buffer
+uniform bool uUsesSharedBuffer;
+uniform ivec3 uCameraBlockPos;
+uniform vec3 uCameraBlockOffset;
 uniform float uWorldYOffset;
 
 uniform sampler2D uLightMap;
@@ -72,7 +76,13 @@ void main()
     vNormalIndex = vertex.normalIndex;
     vTextureTileId = vertex.textureTileId;
     
-    vertexWorldPos = position + uModelOffset;
+    vec3 modelOffset = uModelOffset;
+    if (uUsesSharedBuffer)
+    {
+        // ints needed for extreme (10 million +) distances
+        modelOffset = vec3(dh_readSectionPosition(gl_VertexID) - uCameraBlockPos) - uCameraBlockOffset;
+    }
+    vertexWorldPos = position + modelOffset;
     
     vertexYPos = position.y + uWorldYOffset;
     

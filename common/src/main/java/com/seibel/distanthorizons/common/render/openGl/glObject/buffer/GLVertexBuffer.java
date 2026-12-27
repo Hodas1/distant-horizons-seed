@@ -56,6 +56,8 @@ public class GLVertexBuffer extends GLBuffer implements IDhApiVertexBufferWrappe
 	
 	private GlQuadIndexBuffer quadIBO = null;
 	private static GlQuadIndexBuffer GLOBAL_QUAD_IBO = null;
+	/** null if it isn't supported or hasn't been created yet */
+	public static GlQuadIndexBuffer getGlobalQuadIBO() { return GLOBAL_QUAD_IBO; }
 	public GlQuadIndexBuffer getQuadIBO()
 	{
 		if (MC_RENDER.useSingleIbo())

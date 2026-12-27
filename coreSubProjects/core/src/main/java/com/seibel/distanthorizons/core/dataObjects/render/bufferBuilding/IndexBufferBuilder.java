@@ -7,6 +7,9 @@ import java.nio.ByteOrder;
 
 public class IndexBufferBuilder
 {
+	/** 2 triangles */
+	public static final int INDICES_PER_QUAD = 6;
+	
 	
 	
 	//==========//
@@ -16,7 +19,7 @@ public class IndexBufferBuilder
 	
 	public static ByteBuffer populateBuffer(PhantomArrayListCheckout checkout, int checkoutIndex, int quadCount)
 	{
-		int indexCount = quadCount * 6; // 2 triangles per quad
+		int indexCount = quadCount * INDICES_PER_QUAD;
 		int byteSize = indexCount * Integer.BYTES;
 		
 		ByteBuffer buffer = checkout.getByteBuffer(checkoutIndex, byteSize);

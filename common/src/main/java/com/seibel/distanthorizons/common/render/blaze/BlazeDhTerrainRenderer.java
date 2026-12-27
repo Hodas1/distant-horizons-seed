@@ -40,11 +40,17 @@ import com.seibel.distanthorizons.common.render.blaze.wrappers.texture.BlazeBloc
 import com.seibel.distanthorizons.common.render.blaze.wrappers.texture.BlazeTextureViewWrapper;
 import com.seibel.distanthorizons.common.render.blaze.wrappers.texture.BlazeTextureWrapper;
 import com.seibel.distanthorizons.common.render.blaze.wrappers.uniform.BlazeLodUniformBufferWrapper;
+import com.seibel.distanthorizons.common.render.blaze.wrappers.buffer.BlazeSharedTerrainBuffer;
 import com.seibel.distanthorizons.common.render.blaze.wrappers.buffer.BlazeVertexBufferWrapper;
 import com.seibel.distanthorizons.common.render.blaze.wrappers.buffer.BlazeModelQuadTable;
 import com.seibel.distanthorizons.common.render.blaze.wrappers.uniform.BlazeUniformBufferWrapper;
 import com.seibel.distanthorizons.common.wrappers.misc.LightMapWrapper;
 import com.seibel.distanthorizons.core.config.Config;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.IndexBufferBuilder;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodBufferContainer;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodMeshBounds;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.SharedTerrainBuffer;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.SharedVertexBuffer;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import com.seibel.distanthorizons.core.render.DhApiRenderProxy;
@@ -56,6 +62,8 @@ import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IProfilerWrap
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.AbstractDhApiRenderDefinition;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.IDhApiTerrainRenderer;
 import com.seibel.distanthorizons.coreapi.DependencyInjection.ApiEventInjector;
+
+import java.util.ArrayList;
 
 /** Renders rendering DH's LOD terrain. */
 public class BlazeDhTerrainRenderer implements IDhApiTerrainRenderer
@@ -79,8 +87,14 @@ public class BlazeDhTerrainRenderer implements IDhApiTerrainRenderer
 	private final BlazeUniformBufferWrapper fragUniformBufferWrapper = new BlazeUniformBufferWrapper("fragUniformBlock");
 	private final BlazeUniformBufferWrapper vertSharedUniformBufferWrapper = new BlazeUniformBufferWrapper("vertSharedUniformBlock");
 	
+	/** used for all {@link SharedTerrainBuffer}'s, those already contain the position of each section */
+	private final BlazeUniformBufferWrapper sharedVertUniqueUniformBufferWrapper = new BlazeUniformBufferWrapper("sharedVertUniqueUniformBlock");
+	private boolean sharedVertUniqueUniformUploaded = false;
+	
 	/** used for TAA jitter, the 8 represents how many jitter points are available */
 	private int frameIndexMod8 = 0;
+	/** see {@link LodMeshBounds#getVisibleFaceRanges} */
+	private final int[] faceRanges = new int[LodMeshBounds.GROUP_COUNT + 1];
 	
 	
 	
@@ -213,12 +227,23 @@ public class BlazeDhTerrainRenderer implements IDhApiTerrainRenderer
 				for (int lodIndex = 0; lodIndex < bufferContainers.size(); lodIndex++)
 				{
 					IDhApiTerrainBufferContainer bufferContainer = bufferContainers.get(lodIndex);
-					bufferContainer.getUniformContainer().tryUpload(bufferContainer);
+					if (!usesSharedBuffers(bufferContainer))
+					{
+						bufferContainer.getUniformContainer().tryUpload(bufferContainer);
+					}
 				}
 			}
 			
 			profiler.popPush("vert share uniforms");
 			{
+				if (!this.sharedVertUniqueUniformUploaded)
+				{
+					this.sharedVertUniqueUniformUploaded = true;
+					this.sharedVertUniqueUniformBufferWrapper
+						.putVec3i(0, 0, 0) // uModelOffset
+						.finishAndUpload();
+				}
+				
 				float earthCurveRatio = Config.Client.Advanced.Graphics.Experimental.earthCurveRatio.get();
 				if (earthCurveRatio < -1.0f || earthCurveRatio > 1.0f)
 				{
@@ -241,6 +266,7 @@ public class BlazeDhTerrainRenderer implements IDhApiTerrainRenderer
 				
 				this.vertSharedUniformBufferWrapper
 					.putInt(i) // uIsWhiteWorld
+					.putInt(BlazeSharedTerrainBuffer.isSupported() ? 1 : 0) // uUsesSharedBuffer
 					
 					.putFloat((float) renderEventParam.worldYOffset) // uWorldYOffset
 					.putFloat(0.01f) // uMircoOffset // 0.01 block offset
@@ -317,6 +343,8 @@ public class BlazeDhTerrainRenderer implements IDhApiTerrainRenderer
 					
 					
 					
+					boolean fireBufferEvents = !ApiEventInjector.INSTANCE.getAll(DhApiBeforeBufferRenderEvent.class).isEmpty();
+					SharedTerrainBuffer lastSharedBuffer = null;
 					for (int lodIndex = 0; lodIndex < bufferContainers.size(); lodIndex++)
 					{
 						// the containers are sorted near to far, transparent LODs need to be drawn far to near
@@ -341,7 +369,14 @@ public class BlazeDhTerrainRenderer implements IDhApiTerrainRenderer
 							}
 						}
 						
-						renderPassWrapper.setUniform("vertUniqueUniformBlock", uniformWrapper);
+						boolean usesSharedBuffers = usesSharedBuffers(apiBufferContainer);
+						if (!usesSharedBuffers)
+						{
+							renderPassWrapper.setUniform("vertUniqueUniformBlock", uniformWrapper);
+						}
+						LodMeshBounds bounds = (renderPass == EDhApiTerrainRenderPass.OPAQUE && apiBufferContainer instanceof LodBufferContainer)
+							? ((LodBufferContainer) apiBufferContainer).bounds
+							: null;
 						
 						
 						
@@ -359,6 +394,41 @@ public class BlazeDhTerrainRenderer implements IDhApiTerrainRenderer
 						}
 						for (int i = 0; i < bufferWrapperList.length; i++)
 						{
+							if (usesSharedBuffers)
+							{
+								SharedVertexBuffer sharedVertexBuffer = (SharedVertexBuffer) bufferWrapperList[i];
+								SharedTerrainBuffer sharedBuffer = (sharedVertexBuffer != null) ? sharedVertexBuffer.getSharedBuffer() : null;
+								if (sharedBuffer == null)
+								{
+									continue;
+								}
+								
+								if (fireBufferEvents)
+								{
+									this.fireBufferEvent(renderEventParam, apiBufferContainer);
+								}
+								
+								// the order is only important for transparent terrain 
+								if (!opaquePass && lastSharedBuffer != null && lastSharedBuffer != sharedBuffer)
+								{
+									this.drawSharedBuffer(renderPassWrapper, lastSharedBuffer);
+								}
+								lastSharedBuffer = sharedBuffer;
+								
+								if (bounds != null)
+								{
+									// only the faces that can point towards the camera
+									int rangeCount = bounds.getVisibleFaceRanges(i, ((LodBufferContainer) apiBufferContainer).visibleGroups, this.faceRanges);
+									sharedVertexBuffer.addDraws(this.faceRanges, rangeCount);
+								}
+								else
+								{
+									sharedVertexBuffer.addDraw(0, sharedVertexBuffer.getVertexCount() / 4);
+								}
+								continue;
+							}
+							
+							
 							BlazeVertexBufferWrapper bufferWrapper = (BlazeVertexBufferWrapper) bufferWrapperList[i];
 							if (bufferWrapper == null // not sure how a buffer could be null here, but this did happen at least once 
 								|| !bufferWrapper.uploaded
@@ -367,17 +437,9 @@ public class BlazeDhTerrainRenderer implements IDhApiTerrainRenderer
 								continue;
 							}
 							
-							// fire render event
+							if (fireBufferEvents)
 							{
-								DhApiVec3i minCornerBlockPos = apiBufferContainer.getMinCornerBlockPos();
-								DhVec3d camPos = renderEventParam.exactCameraPosition;
-								MODEL_POS.set(
-									(float) (minCornerBlockPos.x - camPos.x),
-									(float) (minCornerBlockPos.y - camPos.y),
-									(float) (minCornerBlockPos.z - camPos.z));
-								BEFORE_BUFFER_RENDER_EVENT_PARAM.update(renderEventParam, MODEL_POS);
-								ApiEventInjector.INSTANCE.fireAllEvents(DhApiBeforeBufferRenderEvent.class, BEFORE_BUFFER_RENDER_EVENT_PARAM);
-								BEFORE_BUFFER_RENDER_EVENT_PARAM.clearLevelReferences();
+								this.fireBufferEvent(renderEventParam, apiBufferContainer);
 							}
 							
 							renderPassWrapper.setIndexBuffer(bufferWrapper.getIndexGpuBuffer());
@@ -385,14 +447,63 @@ public class BlazeDhTerrainRenderer implements IDhApiTerrainRenderer
 							
 							if (!bufferWrapper.vertexGpuBuffer.isClosed())
 							{
-								renderPassWrapper.drawIndexed(bufferWrapper.indexCount);
+								if (bounds == null)
+								{
+									renderPassWrapper.drawIndexed(bufferWrapper.indexCount);
+								}
+								else
+								{
+									// only the faces that can point towards the camera
+									int rangeCount = bounds.getVisibleFaceRanges(i, ((LodBufferContainer) apiBufferContainer).visibleGroups, this.faceRanges);
+									for (int rangeIndex = 0; rangeIndex < rangeCount; rangeIndex++)
+									{
+										renderPassWrapper.drawIndexed(
+											0,
+											this.faceRanges[rangeIndex * 2] * IndexBufferBuilder.INDICES_PER_QUAD,
+											this.faceRanges[rangeIndex * 2 + 1] * IndexBufferBuilder.INDICES_PER_QUAD);
+									}
+								}
 							}
 						}
 					}
 					
+					ArrayList<SharedTerrainBuffer> sharedBuffers = BlazeSharedTerrainBuffer.POOL.getBuffers(!opaquePass);
+					for (int i = 0; i < sharedBuffers.size(); i++)
+					{
+						this.drawSharedBuffer(renderPassWrapper, sharedBuffers.get(i));
+					}
 				}
 			}
 		}
+	}
+	private static boolean usesSharedBuffers(IDhApiTerrainBufferContainer bufferContainer)
+	{ return bufferContainer instanceof LodBufferContainer && ((LodBufferContainer) bufferContainer).usesSharedBuffers; }
+	
+	private void drawSharedBuffer(RenderPassWrapper renderPassWrapper, SharedTerrainBuffer sharedBuffer)
+	{
+		// the index buffer is created a bit later
+		if (sharedBuffer.getDrawCount() != 0 
+			&& BlazeVertexBufferWrapper.getGlobalIndexGpuBuffer() != null)
+		{
+			renderPassWrapper.setUniform("vertUniqueUniformBlock", this.sharedVertUniqueUniformBufferWrapper);
+			renderPassWrapper.setIndexBuffer(BlazeVertexBufferWrapper.getGlobalIndexGpuBuffer());
+			renderPassWrapper.setTexelBuffer("uQuadRecords", ((BlazeSharedTerrainBuffer) sharedBuffer).gpuBuffer);
+			renderPassWrapper.drawAll(sharedBuffer);
+		}
+		sharedBuffer.clearDraws();
+	}
+	
+	private void fireBufferEvent(RenderParam renderEventParam, IDhApiTerrainBufferContainer bufferContainer)
+	{
+		DhApiVec3i minCornerBlockPos = bufferContainer.getMinCornerBlockPos();
+		DhVec3d camPos = renderEventParam.exactCameraPosition;
+		MODEL_POS.set(
+			(float) (minCornerBlockPos.x - camPos.x),
+			(float) (minCornerBlockPos.y - camPos.y),
+			(float) (minCornerBlockPos.z - camPos.z));
+		BEFORE_BUFFER_RENDER_EVENT_PARAM.update(renderEventParam, MODEL_POS);
+		ApiEventInjector.INSTANCE.fireAllEvents(DhApiBeforeBufferRenderEvent.class, BEFORE_BUFFER_RENDER_EVENT_PARAM);
+		BEFORE_BUFFER_RENDER_EVENT_PARAM.clearLevelReferences();
 	}
 	private String getIndexBufferName() { return "distantHorizons:LodIndexBuffer"; }
 	private String getRenderPassName() { return "distantHorizons:TerrainRenderer"; }

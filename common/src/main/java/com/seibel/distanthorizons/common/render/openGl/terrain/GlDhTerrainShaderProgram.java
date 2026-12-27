@@ -13,6 +13,7 @@ import com.seibel.distanthorizons.api.objects.util.IDhApiReadOnlyList;
 import com.seibel.distanthorizons.common.render.openGl.GlDhMetaRenderer;
 import com.seibel.distanthorizons.common.render.openGl.glObject.GLProxy;
 import com.seibel.distanthorizons.common.render.openGl.glObject.buffer.GLVertexBuffer;
+import com.seibel.distanthorizons.common.render.openGl.glObject.buffer.GlQuadIndexBuffer;
 import com.seibel.distanthorizons.common.render.openGl.glObject.shader.GlShaderProgram;
 import com.seibel.distanthorizons.common.render.openGl.glObject.vertexAttribute.GlAbstractVertexAttribute;
 import com.seibel.distanthorizons.common.render.openGl.glObject.vertexAttribute.GlVertexAttributePostGL43;
@@ -20,7 +21,13 @@ import com.seibel.distanthorizons.common.render.openGl.glObject.vertexAttribute.
 import com.seibel.distanthorizons.common.render.openGl.glObject.vertexAttribute.GlVertexPointer;
 import com.seibel.distanthorizons.common.wrappers.minecraft.MinecraftGLWrapper;
 import com.seibel.distanthorizons.common.wrappers.misc.LightMapWrapper;
+import com.seibel.distanthorizons.common.render.openGl.glObject.enums.GLEnums;
 import com.seibel.distanthorizons.core.config.Config;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.IndexBufferBuilder;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodBufferContainer;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodMeshBounds;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.SharedTerrainBuffer;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.SharedVertexBuffer;
 import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodQuadBuilder;
 import com.seibel.distanthorizons.core.dependencyInjection.ModAccessorInjector;
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
@@ -39,6 +46,17 @@ import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
+
+#if MC_VER <= MC_1_12_2
+import com.seibel.distanthorizons.lwjgl.lwjgl2.memory.MemoryUtilities;
+#else
+import org.lwjgl.system.MemoryUtil;
+#endif
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
+import java.util.ArrayList;
 
 import static com.seibel.distanthorizons.lwjgl.LWJGLServiceProvider.LWJGL;
 
@@ -60,6 +78,8 @@ public class GlDhTerrainShaderProgram extends GlShaderProgram implements IDhApiS
 	public static final int GL_RECORD_BOUND_INDEX = 4;
 	
 	private static final DhVec3f MODEL_POS = new DhVec3f();
+	/** see {@link LodMeshBounds#getVisibleFaceRanges} */
+	private final int[] faceRanges = new int[LodMeshBounds.GROUP_COUNT + 1];
 	/** single event object used to reduce GC pressure */
 	private static final DhApiBeforeBufferRenderEvent.EventParam BEFORE_BUFFER_RENDER_EVENT_PARAM = new DhApiBeforeBufferRenderEvent.EventParam();
 	
@@ -75,6 +95,11 @@ public class GlDhTerrainShaderProgram extends GlShaderProgram implements IDhApiS
 	/** set from the render parameters each frame */
 	private EDhApiTerrainVertexFormat vertexFormat = EDhApiTerrainVertexFormat.POS_META_COLOR_MATERIAL_NORMAL_TEXTURE;
 	
+	/** the one that was used by the last container */
+	private GlSharedTerrainBuffer lastSharedBuffer = null;
+	/** always 0 */
+	private ByteBuffer firstIndexOffsets = null;
+	
 	/** used for TAA jitter, the 8 represents how many jitter points are available */
 	private int frameIndexMod8 = 0;
 	
@@ -85,6 +110,9 @@ public class GlDhTerrainShaderProgram extends GlShaderProgram implements IDhApiS
 	
 	public int uCombinedMatrix = -1;
 	public int uModelOffset = -1;
+	public int uUsesSharedBuffer = -1;
+	public int uCameraBlockPos = -1;
+	public int uCameraBlockOffset = -1;
 	public int uWorldYOffset = -1;
 	
 	public int uMircoOffset = -1;
@@ -140,6 +168,9 @@ public class GlDhTerrainShaderProgram extends GlShaderProgram implements IDhApiS
 		
 		this.uCombinedMatrix = this.getUniformLocation("uCombinedMatrix");
 		this.uModelOffset = this.getUniformLocation("uModelOffset");
+		this.uUsesSharedBuffer = this.getUniformLocation("uUsesSharedBuffer");
+		this.uCameraBlockPos = this.getUniformLocation("uCameraBlockPos");
+		this.uCameraBlockOffset = this.getUniformLocation("uCameraBlockOffset");
 		this.uWorldYOffset = this.getUniformLocation("uWorldYOffset");
 		this.uDitherDhRendering = this.getUniformLocation("uDitherDhRendering");
 		this.uMircoOffset = this.getUniformLocation("uMircoOffset");
@@ -432,12 +463,20 @@ public class GlDhTerrainShaderProgram extends GlShaderProgram implements IDhApiS
 		
 		if (bufferContainers != null)
 		{
+			this.lastSharedBuffer = null;
+			boolean fireBufferEvents = !ApiEventInjector.INSTANCE.getAll(DhApiBeforeBufferRenderEvent.class).isEmpty();
 			for (int lodIndex = 0; lodIndex < bufferContainers.size(); lodIndex++)
 			{
 				// the containers are sorted near to far, transparent LODs need to be drawn far to near
 				// so closer transparent LODs don't depth-cull the ones behind them
 				int containerIndex = opaquePass ? lodIndex : (bufferContainers.size() - 1 - lodIndex);
 				IDhApiTerrainBufferContainer apiBufferContainer = bufferContainers.get(containerIndex);
+				
+				if (apiBufferContainer instanceof LodBufferContainer && ((LodBufferContainer) apiBufferContainer).usesSharedBuffers)
+				{
+					this.addSharedDraws(renderEventParam, renderPass, (LodBufferContainer) apiBufferContainer, fireBufferEvents);
+					continue;
+				}
 				
 				// set uniforms and fire events
 				{
@@ -501,10 +540,28 @@ public class GlDhTerrainShaderProgram extends GlShaderProgram implements IDhApiS
 						vbo.getQuadIBO().bind();
 						
 						GlDhMetaRenderer.INSTANCE.shaderProgramForThisFrame.bindVertexBuffer(vbo.getId());
-						LWJGL.glDrawElements(
-							GL11.GL_TRIANGLES,
-							indexCount,
-							vbo.getQuadIBO().getGlType(), 0);
+						
+						int glType = vbo.getQuadIBO().getGlType();
+						LodMeshBounds bounds = (renderPass == EDhApiTerrainRenderPass.OPAQUE && apiBufferContainer instanceof LodBufferContainer)
+							? ((LodBufferContainer) apiBufferContainer).bounds
+							: null;
+						if (bounds == null)
+						{
+							LWJGL.glDrawElements(GL11.GL_TRIANGLES, indexCount, glType, 0);
+						}
+						else
+						{
+							// only the faces that can point towards the camera
+							int rangeCount = bounds.getVisibleFaceRanges(vboIndex, ((LodBufferContainer) apiBufferContainer).visibleGroups, this.faceRanges);
+							for (int rangeIndex = 0; rangeIndex < rangeCount; rangeIndex++)
+							{
+								LWJGL.glDrawElements(
+									GL11.GL_TRIANGLES,
+									this.faceRanges[rangeIndex * 2 + 1] * IndexBufferBuilder.INDICES_PER_QUAD,
+									glType,
+									this.faceRanges[rangeIndex * 2] * IndexBufferBuilder.INDICES_PER_QUAD * GLEnums.getTypeSize(glType));
+							}
+						}
 						
 						vbo.unbind();
 						vbo.getQuadIBO().unbind();
@@ -516,6 +573,13 @@ public class GlDhTerrainShaderProgram extends GlShaderProgram implements IDhApiS
 					}
 				}
 			}
+			
+			ArrayList<SharedTerrainBuffer> sharedBuffers = GlSharedTerrainBuffer.POOL.getBuffers(!opaquePass);
+			for (int i = 0; i < sharedBuffers.size(); i++)
+			{
+				this.drawSharedBuffer(renderEventParam, (GlSharedTerrainBuffer) sharedBuffers.get(i));
+			}
+			this.lastSharedBuffer = null;
 		}
 
 		GlModelQuadTable.INSTANCE.unbind();
@@ -541,6 +605,136 @@ public class GlDhTerrainShaderProgram extends GlShaderProgram implements IDhApiS
 			GLMC.glBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO);
 		}
 		#endif
+	}
+	
+	/** Adds everything to the next draw commands of the shared buffers */
+	private void addSharedDraws(RenderParam renderEventParam, EDhApiTerrainRenderPass renderPass, LodBufferContainer bufferContainer, boolean fireBufferEvents)
+	{
+		boolean opaquePass = (renderPass != EDhApiTerrainRenderPass.TRANSPARENT);
+		IDhApiVertexBufferWrapper[] vertexBuffers;
+		if (!opaquePass)
+		{
+			vertexBuffers = bufferContainer.getVboTransparentWrappers();
+		}
+		else
+		{
+			vertexBuffers = (renderPass == EDhApiTerrainRenderPass.OPAQUE_WITHOUT_SSAO)
+				? bufferContainer.getVboWithoutSsaoWrappers()
+				: bufferContainer.getVboOpaqueWrappers();
+		}
+		
+		IDhApiShaderProgram shaderProgram = GlDhMetaRenderer.INSTANCE.shaderProgramForThisFrame;
+		// other shader programs don't know that the buffer contains the sections' positions
+		boolean drawSeparately = (shaderProgram != this);
+		if (drawSeparately || fireBufferEvents)
+		{
+			DhApiVec3i minCornerBlockPos = bufferContainer.getMinCornerBlockPos();
+			DhVec3d camPos = renderEventParam.exactCameraPosition;
+			MODEL_POS.set(
+				(float) (minCornerBlockPos.x - camPos.x),
+				(float) (minCornerBlockPos.y - camPos.y),
+				(float) (minCornerBlockPos.z - camPos.z));
+			
+			if (drawSeparately)
+			{
+				shaderProgram.bind();
+				shaderProgram.setModelOffsetPos(MODEL_POS);
+			}
+			
+			BEFORE_BUFFER_RENDER_EVENT_PARAM.update(renderEventParam, MODEL_POS);
+			ApiEventInjector.INSTANCE.fireAllEvents(DhApiBeforeBufferRenderEvent.class, BEFORE_BUFFER_RENDER_EVENT_PARAM);
+			BEFORE_BUFFER_RENDER_EVENT_PARAM.clearLevelReferences();
+		}
+		
+		for (int i = 0; i < vertexBuffers.length; i++)
+		{
+			SharedVertexBuffer vertexBuffer = (SharedVertexBuffer) vertexBuffers[i];
+			GlSharedTerrainBuffer sharedBuffer = (vertexBuffer != null) ? (GlSharedTerrainBuffer) vertexBuffer.getSharedBuffer() : null;
+			if (sharedBuffer == null)
+			{
+				continue;
+			}
+			
+			// the order is only important for transparent terrain
+			if (!opaquePass && this.lastSharedBuffer != null && this.lastSharedBuffer != sharedBuffer)
+			{
+				this.drawSharedBuffer(renderEventParam, this.lastSharedBuffer);
+			}
+			this.lastSharedBuffer = sharedBuffer;
+			
+			if (renderPass == EDhApiTerrainRenderPass.OPAQUE && bufferContainer.bounds != null)
+			{
+				// only the faces that can point towards the camera
+				int rangeCount = bufferContainer.bounds.getVisibleFaceRanges(i, bufferContainer.visibleGroups, this.faceRanges);
+				vertexBuffer.addDraws(this.faceRanges, rangeCount);
+			}
+			else
+			{
+				vertexBuffer.addDraw(0, vertexBuffer.getVertexCount() / 4);
+			}
+			
+			if (drawSeparately)
+			{
+				this.drawSharedBuffer(renderEventParam, sharedBuffer);
+			}
+		}
+	}
+	/** of the first entry, ignoring the current position */
+	private static long getAddress(IntBuffer buffer)
+	{
+		#if MC_VER <= MC_1_12_2
+		return MemoryUtilities.memAddress(buffer, 0);
+		#else
+		return MemoryUtil.memAddress(buffer, 0);
+		#endif
+	}
+	private void drawSharedBuffer(RenderParam renderEventParam, GlSharedTerrainBuffer sharedBuffer)
+	{
+		GlQuadIndexBuffer indexBuffer = GLVertexBuffer.getGlobalQuadIBO();
+		int drawCount = sharedBuffer.getDrawCount();
+		// the index buffer is created a bit later
+		if (drawCount == 0 || indexBuffer == null)
+		{
+			sharedBuffer.clearDraws();
+			return;
+		}
+		
+		IDhApiShaderProgram shaderProgram = GlDhMetaRenderer.INSTANCE.shaderProgramForThisFrame;
+		shaderProgram.bind();
+		if (shaderProgram == this)
+		{
+			DhVec3d camPos = renderEventParam.exactCameraPosition;
+			int cameraX = (int) Math.floor(camPos.x);
+			int cameraY = (int) Math.floor(camPos.y);
+			int cameraZ = (int) Math.floor(camPos.z);
+			this.setUniform(this.uUsesSharedBuffer, true);
+			LWJGL.glUniform3i(this.uCameraBlockPos, cameraX, cameraY, cameraZ);
+			this.setUniform(this.uCameraBlockOffset, new DhVec3f((float) (camPos.x - cameraX), (float) (camPos.y - cameraY), (float) (camPos.z - cameraZ)));
+		}
+		
+		int byteCount = sharedBuffer.getIndexCounts().capacity() * Long.BYTES;
+		if (this.firstIndexOffsets == null || this.firstIndexOffsets.capacity() < byteCount)
+		{
+			this.firstIndexOffsets = ByteBuffer.allocateDirect(byteCount).order(ByteOrder.nativeOrder());
+		}
+		
+		indexBuffer.bind();
+		shaderProgram.bindVertexBuffer(sharedBuffer.getId());
+		LWJGL.glMultiDrawElementsBaseVertex(
+			GL11.GL_TRIANGLES,
+			getAddress(sharedBuffer.getIndexCounts()),
+			indexBuffer.getGlType(),
+			getAddress(this.firstIndexOffsets.asIntBuffer()),
+			drawCount,
+			getAddress(sharedBuffer.getVertexOffsets()));
+		indexBuffer.unbind();
+		sharedBuffer.clearDraws();
+		
+		if (shaderProgram == this)
+		{
+			// other sections may still use their own buffer
+			this.setUniform(this.uUsesSharedBuffer, false);
+		}
 	}
 	
 	//endregion

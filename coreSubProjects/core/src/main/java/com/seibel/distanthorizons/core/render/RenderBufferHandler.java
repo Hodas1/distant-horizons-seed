@@ -28,6 +28,7 @@ import com.seibel.distanthorizons.core.api.internal.ClientApi;
 import com.seibel.distanthorizons.core.api.internal.rendering.DhRenderState;
 import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodBufferContainer;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodMeshBounds;
 import com.seibel.distanthorizons.core.dependencyInjection.ModAccessorInjector;
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.logging.DhLogger;
@@ -85,6 +86,11 @@ public class RenderBufferHandler implements AutoCloseable
 	private double sortCameraBlockZ;
 	/** temp array to prevent threading issues and prevent re-allocating the same array each frame */
 	private final ArrayList<LodRenderSection> tempProcessNodeList = new ArrayList<>();
+	private final ArrayList<LodBufferContainer> tempBufferList = new ArrayList<>();
+	private final HorizonCuller horizonCuller = new HorizonCuller();
+	/** only used while nothing is hidden */
+	private static final int FRAMES_BETWEEN_HORIZON_CHECKS = 20;
+	private int framesUntilHorizonCheck = 0;
 	
 	private long visibleBufferCount;
 	//private long visibleVertexCount;
@@ -317,13 +323,45 @@ public class RenderBufferHandler implements AutoCloseable
 					continue;
 				}
 
-				this.loadedNearToFarBuffers.add(bufferContainer);
+				this.tempBufferList.add(bufferContainer);
 			}
 			catch (Exception e)
 			{
 				LOGGER.error("Error updating QuadTree render source at [" + DhSectionPos.toString(renderSection.pos) + "], error: ["+e.getMessage()+"].", e);
 			}
 		}
+		
+		// skip what can't be seen
+		boolean skipHiddenTerrain = !isShadowPass
+			&& Config.Client.Advanced.Graphics.Culling.skipHiddenTerrain.get()
+			&& !ClientApi.RENDER_STATE.cullingFrustumCaptured
+			// distant terrain is moved down
+			&& Config.Client.Advanced.Graphics.Experimental.earthCurveRatio.get() == 0;
+		double cameraX = renderParams.exactCameraPosition.x;
+		double cameraY = renderParams.exactCameraPosition.y;
+		double cameraZ = renderParams.exactCameraPosition.z;
+		if (skipHiddenTerrain && --this.framesUntilHorizonCheck <= 0)
+		{
+			int hiddenCount = this.horizonCuller.removeHidden(
+				this.tempBufferList, cameraX, cameraY, cameraZ,
+				MC_RENDER.getRenderDistance() * LodUtil.CHUNK_WIDTH);
+			this.culledBufferCount += hiddenCount;
+			
+			// don't waste time in places where nothing is hidden, IE when flying high above the ground 
+			this.framesUntilHorizonCheck = (hiddenCount == 0) ? FRAMES_BETWEEN_HORIZON_CHECKS : 0;
+		}
+		for (int i = 0; i < this.tempBufferList.size(); i++)
+		{
+			LodBufferContainer bufferContainer = this.tempBufferList.get(i);
+			bufferContainer.visibleGroups = (skipHiddenTerrain && bufferContainer.bounds != null)
+				? bufferContainer.bounds.getVisibleGroups(
+					cameraX - bufferContainer.minCornerBlockPos.x,
+					cameraY - bufferContainer.minCornerBlockPos.y,
+					cameraZ - bufferContainer.minCornerBlockPos.z)
+				: LodMeshBounds.ALL_GROUPS;
+			this.loadedNearToFarBuffers.add(bufferContainer);
+		}
+		this.tempBufferList.clear();
 		
 		// near to far sorting is needed for transparent rendering (drawn far to near)
 		this.sortCameraBlockX = renderParams.exactCameraPosition.x;

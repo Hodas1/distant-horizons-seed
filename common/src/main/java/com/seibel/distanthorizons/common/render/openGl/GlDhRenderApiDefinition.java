@@ -18,6 +18,8 @@ import com.seibel.distanthorizons.common.render.openGl.postProcessing.ssao.GlDhS
 import com.seibel.distanthorizons.common.render.openGl.terrain.GlBlockTextureAtlas;
 import com.seibel.distanthorizons.common.render.openGl.terrain.GlModelQuadTable;
 import com.seibel.distanthorizons.common.render.openGl.test.GlTestTriangleRenderer;
+import com.seibel.distanthorizons.common.render.openGl.terrain.GlSharedTerrainBuffer;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.SharedVertexBuffer;
 import com.seibel.distanthorizons.core.dependencyInjection.ModAccessorInjector;
 import com.seibel.distanthorizons.core.wrapperInterfaces.modAccessor.IIrisAccessor;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.AbstractDhApiRenderDefinition;
@@ -116,7 +118,12 @@ public class GlDhRenderApiDefinition extends AbstractDhApiRenderDefinition
 	//===========//
 	//region factories
 	
-	@Override public IDhApiVertexBufferWrapper createVboWrapper(String name) { return new GLVertexBuffer(); }
+	@Override public IDhApiVertexBufferWrapper createVboWrapper(String name) 
+	{ 
+		return GlSharedTerrainBuffer.isSupported(this) 
+			? new SharedVertexBuffer(GlSharedTerrainBuffer.POOL) 
+			: new GLVertexBuffer(); 
+	}
 	@Override public IDhApiTerrainContainerUniformBufferWrapper createLodContainerUniformWrapper() { return new GlDummyUniformData(); }
 	@Override public IDhApiGenericObjectVertexBufferContainer createGenericObjectVboContainer() { return new GlGenericObjectVertexContainer(); }
 	

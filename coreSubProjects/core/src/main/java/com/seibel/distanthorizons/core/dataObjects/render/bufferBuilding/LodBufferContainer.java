@@ -74,6 +74,14 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 	private final EDhApiTerrainVertexFormat vertexFormat;
 	
 	public boolean buffersUploaded = false;
+	
+	/** If true all buffers are {@link SharedVertexBuffer}'s */
+	public boolean usesSharedBuffers = false;
+	/** null if everything always has to be drawn */
+	@Nullable
+	public LodMeshBounds bounds = null;
+	/** Which faces of {@link LodBufferContainer#bounds} have to be drawn during the current render pass */
+	public int visibleGroups = LodMeshBounds.ALL_GROUPS;
 
 	/** this container's part of the F3 totals */
 	private long byteCount = 0;
@@ -262,9 +270,9 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 					throw new InterruptedException();
 				}
 				
-				createBufferWrappers(bufferContainer.renderDef, bufferContainer.vboOpaqueWrappers, opaqueBuffers);
-				createBufferWrappers(bufferContainer.renderDef, bufferContainer.vboTransparentWrappers, transparentBuffers);
-				createBufferWrappers(bufferContainer.renderDef, bufferContainer.vboWithoutSsaoWrappers, withoutSsaoBuffers);
+				createBufferWrappers(bufferContainer, bufferContainer.vboOpaqueWrappers, opaqueBuffers, false);
+				createBufferWrappers(bufferContainer, bufferContainer.vboTransparentWrappers, transparentBuffers, true);
+				createBufferWrappers(bufferContainer, bufferContainer.vboWithoutSsaoWrappers, withoutSsaoBuffers, false);
 				
 				createFuture.complete(null);
 			}
@@ -378,9 +386,10 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 	}
 	
 	private static void createBufferWrappers(
-		AbstractDhApiRenderDefinition renderDef,
+		LodBufferContainer bufferContainer,
 		IDhApiVertexBufferWrapper[] vboWrappers, 
-		ArrayList<ByteBuffer> vertexBuffers)
+		ArrayList<ByteBuffer> vertexBuffers,
+		boolean transparent)
 	{
 		for (int i = 0; i < vertexBuffers.size(); i++)
 		{
@@ -391,7 +400,12 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 			
 			if (vboWrappers[i] == null)
 			{
-				vboWrappers[i] = renderDef.createVboWrapper("distantHorizons:TerrainRenderer");
+				vboWrappers[i] = bufferContainer.renderDef.createVboWrapper("distantHorizons:TerrainRenderer");
+				if (vboWrappers[i] instanceof SharedVertexBuffer)
+				{
+					((SharedVertexBuffer) vboWrappers[i]).setSection(bufferContainer.minCornerBlockPos, transparent);
+					bufferContainer.usesSharedBuffers = true;
+				}
 			}
 		}
 	}

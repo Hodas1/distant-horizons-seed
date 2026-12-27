@@ -7,16 +7,23 @@ public class RenderPassWrapper {}
 import com.seibel.distanthorizons.common.render.blaze.util.BlazeDhVertexFormatUtil;
 import com.seibel.distanthorizons.common.render.blaze.wrappers.texture.IDhBlazeTexture;
 import com.seibel.distanthorizons.common.render.blaze.wrappers.uniform.BlazeUniformBufferWrapper;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.SharedTerrainBuffer;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
+#if MC_VER > MC_26_2_0
+import org.lwjgl.PointerBuffer;
+#endif
+
+import java.nio.IntBuffer;
 import java.util.function.Supplier;
 
 #if MC_VER <= MC_26_2_0
 import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.systems.RenderPass;
@@ -24,6 +31,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexFormat;
 #elif MC_VER <= MC_26_3_0
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.CommandEncoder;
 import com.mojang.renderpearl.api.device.GpuDevice;
 import com.mojang.renderpearl.api.commands.RenderPass;
@@ -32,6 +40,7 @@ import com.mojang.renderpearl.api.pipeline.IndexType;
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 #else
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.CommandEncoder;
 import com.mojang.renderpearl.api.device.GpuDevice;
 import com.mojang.renderpearl.api.commands.RenderPass;
@@ -64,6 +73,11 @@ public class RenderPassWrapper implements AutoCloseable
 	private static final GpuDevice GPU_DEVICE = RenderSystem.getDevice();
 	private static final CommandEncoder COMMAND_ENCODER = GPU_DEVICE.createCommandEncoder();
 	
+	
+	#if MC_VER > MC_26_2_0
+	/** always 0 */
+	private static PointerBuffer firstIndexOffsets = null;
+	#endif
 	
 	private final RenderPass renderPass;
 	/** 
@@ -169,6 +183,7 @@ public class RenderPassWrapper implements AutoCloseable
 	}
 	
 	public void setUniform(String uniformName, BlazeUniformBufferWrapper uniformBuffer) { this.renderPass.setUniform(uniformName, uniformBuffer.getGpuBuffer()); }
+	public void setUniform(String uniformName, GpuBufferSlice uniformSlice) { this.renderPass.setUniform(uniformName, uniformSlice); }
 	public void setTexelBuffer(String name, GpuBuffer buffer) { this.renderPass.setUniform(name, buffer); }
 
 	public RenderPass getRenderPass() { return this.renderPass; }
@@ -204,20 +219,53 @@ public class RenderPassWrapper implements AutoCloseable
 		#endif
 	}
 	
-	public void drawIndexed(int indexCount)
+	/** Draws everything that was added to the buffer, the buffer has to be bound before calling this */
+	public void drawAll(SharedTerrainBuffer sharedBuffer)
+	{
+		int drawCount = sharedBuffer.getDrawCount();
+		IntBuffer indexCounts = sharedBuffer.getIndexCounts();
+		IntBuffer vertexOffsets = sharedBuffer.getVertexOffsets();
+		
+		#if MC_VER > MC_26_2_0
+		if (GPU_DEVICE.getDeviceInfo().features().multiDrawDirectSeparate())
+		{
+			if (firstIndexOffsets == null || firstIndexOffsets.capacity() < drawCount)
+			{
+				firstIndexOffsets = PointerBuffer.allocateDirect(indexCounts.capacity());
+			}
+			firstIndexOffsets.clear();
+			firstIndexOffsets.limit(drawCount);
+			
+			IntBuffer drawnIndexCounts = indexCounts.duplicate();
+			drawnIndexCounts.flip();
+			IntBuffer drawnVertexOffsets = vertexOffsets.duplicate();
+			drawnVertexOffsets.flip();
+			this.renderPass.multiDrawIndexed(firstIndexOffsets, drawnIndexCounts, drawnVertexOffsets, drawCount);
+			return;
+		}
+		#endif
+		
+		for (int i = 0; i < drawCount; i++)
+		{
+			this.drawIndexed(vertexOffsets.get(i), 0, indexCounts.get(i));
+		}
+	}
+	
+	public void drawIndexed(int indexCount) { this.drawIndexed(0, 0, indexCount); }
+	public void drawIndexed(int vertexOffset, int firstIndex, int indexCount)
 	{ 
 		#if MC_VER <= MC_26_1_2
 		this.renderPass.drawIndexed(
-			/*indexStart*/ 0,
-			/*firstIndex*/0,
+			vertexOffset,
+			firstIndex,
 			indexCount,
 			/*instanceCount*/1);
 		#else
 		this.renderPass.drawIndexed(
 			indexCount,
 			/*instanceCount*/1,
-			/*firstVertex*/0,
-			/*vertexOffset*/0,
+			firstIndex,
+			vertexOffset,
 			/*firstInstance*/0);
 		#endif
 		

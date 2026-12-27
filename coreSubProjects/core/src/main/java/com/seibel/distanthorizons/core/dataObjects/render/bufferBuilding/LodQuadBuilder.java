@@ -28,6 +28,7 @@ import com.seibel.distanthorizons.api.enums.rendering.EDhApiDebugRendering;
 import com.seibel.distanthorizons.api.enums.rendering.EDhApiTerrainVertexFormat;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.AbstractDhApiRenderDefinition;
 import com.seibel.distanthorizons.core.config.Config;
+import com.seibel.distanthorizons.core.dataObjects.render.ColumnRenderSource;
 import com.seibel.distanthorizons.core.dataObjects.render.textures.BlockRenderSet;
 import com.seibel.distanthorizons.core.dataObjects.render.textures.DhBlockModelQuad;
 import com.seibel.distanthorizons.core.dataObjects.render.textures.DhModelQuadTable;
@@ -76,7 +77,7 @@ public class LodQuadBuilder implements AutoCloseable
 	private static final int RECORD_MODEL_FLAG              =   0b1000;
 	private static final int RECORD_MODEL_UV_FLAG           =  0b10000;
 	private static final int RECORD_FLAT_NEAR_SIDE_FLAG     = 0b100000;
-	private static final int RECORD_SLOPED_FLAG             = 0b1000000;
+	static final int RECORD_SLOPED_FLAG             = 0b1000000;
 	/** where the size of a drop is stored in a sloped record's last word */
 	private static final int RECORD_SLOPE_UNIT_SHIFT = 16;
 	
@@ -92,7 +93,9 @@ public class LodQuadBuilder implements AutoCloseable
 	/** drops are stored in 256ths of a block */
 	private static final int CORNER_UNITS_PER_DROP = DhBlockModelQuad.CORNER_UNITS_PER_BLOCK / FluidSurfaceUtil.DROP_UNITS_PER_BLOCK;
 	/** the 65,536 texels of 16 bytes every GPU supports */
-	private static final int MAX_RECORD_BUFFER_BYTE_SIZE = 65_536 * 16;
+	private static final int MAX_RECORD_BUFFER_BYTE_SIZE = (65_536 * 16) 
+		// a shared buffer needs some additional records for each section
+		- (SharedTerrainBuffer.RECORDS_PER_PAGE * SharedTerrainBuffer.BYTES_PER_RECORD);
 	
 	public static final int[][][] DIRECTION_VERTEX_IBO_QUAD = new int[][][]
 	//region
@@ -153,6 +156,12 @@ public class LodQuadBuilder implements AutoCloseable
 	private final ArrayList<BufferQuad>[] transparentQuads = (ArrayList<BufferQuad>[]) new ArrayList[6];
 	/** model quads are never merged */
 	private final ArrayList<BufferQuad> opaqueModelQuads = new ArrayList<>();
+	/** separate since they can't be merged */
+	@SuppressWarnings("unchecked")
+	private final ArrayList<BufferQuad>[] slopedQuads = (ArrayList<BufferQuad>[]) new ArrayList[6];
+	/** the lowest opaque face that points up for each column, only used temporarily */
+	private final int[] lowestTopY = new int[ColumnRenderSource.WIDTH * ColumnRenderSource.WIDTH];
+	private LodMeshBounds bounds = null;
 	private final ArrayList<BufferQuad> transparentModelQuads = new ArrayList<>();
 	/** opaque model quads drawn after SSAO */
 	private final ArrayList<BufferQuad> modelQuadsWithoutSsao = new ArrayList<>();
@@ -190,6 +199,7 @@ public class LodQuadBuilder implements AutoCloseable
 		for (int i = 0; i < 6; i++)
 		{
 			this.opaqueQuads[i] = new ArrayList<>();
+			this.slopedQuads[i] = new ArrayList<>();
 			this.transparentQuads[i] = new ArrayList<>();
 		}
 	}
@@ -378,8 +388,7 @@ public class LodQuadBuilder implements AutoCloseable
 			color, (short) 0, (byte) 0, 0, skyLight, (byte) 0, direction);
 		quad.slopeDrops = drops;
 		quad.slopeUnit = dropUnit;
-		// model quads aren't merged either
-		this.opaqueModelQuads.add(quad);
+		this.slopedQuads[direction.faceIndex].add(quad);
 	}
 	
 	//endregion add quads
@@ -489,10 +498,18 @@ public class LodQuadBuilder implements AutoCloseable
 	//==============//
 	//region buffer setup
 	
-	public ArrayList<ByteBuffer> makeOpaqueVertexBuffers(PhantomArrayListCheckout checkout) { return this.makeVertexBuffers(checkout, this.opaqueQuads, this.opaqueModelQuads); }
-	public ArrayList<ByteBuffer> makeTransparentVertexBuffers(PhantomArrayListCheckout checkout) { return this.makeVertexBuffers(checkout, this.transparentQuads, this.transparentModelQuads); }
-	public ArrayList<ByteBuffer> makeWithoutSsaoVertexBuffers(PhantomArrayListCheckout checkout) { return this.makeVertexBuffers(checkout, NO_BOX_QUADS, this.modelQuadsWithoutSsao); }
-	private ArrayList<ByteBuffer> makeVertexBuffers(PhantomArrayListCheckout checkout, ArrayList<BufferQuad>[] quadList, ArrayList<BufferQuad> modelQuadList)
+	public ArrayList<ByteBuffer> makeOpaqueVertexBuffers(PhantomArrayListCheckout checkout) 
+	{
+		this.bounds = new LodMeshBounds();
+		return this.makeVertexBuffers(checkout, this.opaqueQuads, this.slopedQuads, this.opaqueModelQuads, this.bounds); 
+	}
+	public ArrayList<ByteBuffer> makeTransparentVertexBuffers(PhantomArrayListCheckout checkout) { return this.makeVertexBuffers(checkout, this.transparentQuads, NO_BOX_QUADS, this.transparentModelQuads, null); }
+	public ArrayList<ByteBuffer> makeWithoutSsaoVertexBuffers(PhantomArrayListCheckout checkout) { return this.makeVertexBuffers(checkout, NO_BOX_QUADS, NO_BOX_QUADS, this.modelQuadsWithoutSsao, null); }
+	/** @param faceBounds if not null the position of each direction's faces will be stored in it */
+	private ArrayList<ByteBuffer> makeVertexBuffers(
+		PhantomArrayListCheckout checkout, 
+		ArrayList<BufferQuad>[] quadList, ArrayList<BufferQuad>[] slopedQuadList, ArrayList<BufferQuad> modelQuadList,
+		@Nullable LodMeshBounds faceBounds)
 	{
 		ArrayList<ByteBuffer> byteBufferList = new ArrayList<>(3);
 		
@@ -503,10 +520,26 @@ public class LodQuadBuilder implements AutoCloseable
 		}
 		
 		ByteBuffer buffer = null;
-		// the box face directions, then the model quads
-		for (int listIndex = 0; listIndex <= quadList.length; listIndex++)
+		int bufferQuadCount = 0;
+		int[] groupStarts = null;
+		// for each direction the box and sloped faces, then the model quads
+		for (int listIndex = 0; listIndex <= LodMeshBounds.DIRECTION_COUNT * 2; listIndex++)
 		{
-			ArrayList<BufferQuad> quads = (listIndex < quadList.length) ? quadList[listIndex] : modelQuadList;
+			int group = listIndex / 2;
+			ArrayList<BufferQuad> quads;
+			if (group == LodMeshBounds.DIRECTION_COUNT)
+			{
+				quads = modelQuadList;
+			}
+			else
+			{
+				ArrayList<BufferQuad>[] directionQuads = (listIndex % 2 == 0) ? quadList : slopedQuadList;
+				if (directionQuads.length == 0)
+				{
+					continue;
+				}
+				quads = directionQuads[group];
+			}
 			
 			// ignore empty directions
 			if (quads.isEmpty())
@@ -534,10 +567,43 @@ public class LodQuadBuilder implements AutoCloseable
 					}
 					
 					byteBufferList.add(buffer);
+					
+					if (faceBounds != null)
+					{
+						finishGroupStarts(groupStarts, bufferQuadCount);
+						// -1 = this group hasn't started yet
+						groupStarts = new int[LodMeshBounds.GROUP_COUNT + 1];
+						Arrays.fill(groupStarts, -1);
+						faceBounds.addGroupStarts(groupStarts);
+					}
+					bufferQuadCount = 0;
 				}
 				
-				this.putQuad(buffer, quads.get(quadIndex));
+				BufferQuad quad = quads.get(quadIndex);
+				if (faceBounds != null)
+				{
+					if (groupStarts[group] == -1)
+					{
+						groupStarts[group] = bufferQuadCount;
+					}
+					
+					if (group < LodMeshBounds.DIRECTION_COUNT)
+					{
+						faceBounds.include(quad, quad.slopeUnit != 0);
+					}
+					else
+					{
+						faceBounds.includeModel(quad);
+					}
+				}
+				bufferQuadCount++;
+				
+				this.putQuad(buffer, quad);
 			}
+		}
+		if (faceBounds != null)
+		{
+			finishGroupStarts(groupStarts, bufferQuadCount);
 		}
 		
 		// rewind all the buffers so they can be read from
@@ -549,6 +615,123 @@ public class LodQuadBuilder implements AutoCloseable
 		}
 		
 		return byteBufferList;
+	}
+	/** Groups without any faces start where the next one does */
+	private static void finishGroupStarts(@Nullable int[] groupStarts, int quadCount)
+	{
+		if (groupStarts == null)
+		{
+			return;
+		}
+		
+		int nextStart = quadCount;
+		for (int group = groupStarts.length - 1; group >= 0; group--)
+		{
+			if (groupStarts[group] == -1)
+			{
+				groupStarts[group] = nextStart;
+			}
+			nextStart = groupStarts[group];
+		}
+	}
+	
+	/** 
+	 * Needs to be called after all other buffers were created.
+	 * @param columnWidth in blocks 
+	 */
+	public LodMeshBounds makeBounds(int columnWidth)
+	{
+		LodMeshBounds bounds = this.bounds;
+		this.bounds = null;
+		
+		
+		// transparent terrain also has to be visible for the section to be hidden
+		for (ArrayList<BufferQuad> quads : this.transparentQuads)
+		{
+			for (int i = 0; i < quads.size(); i++)
+			{
+				bounds.includeHeight(quads.get(i));
+			}
+		}
+		for (int i = 0; i < this.transparentModelQuads.size(); i++)
+		{
+			bounds.includeModel(this.transparentModelQuads.get(i));
+		}
+		for (int i = 0; i < this.modelQuadsWithoutSsao.size(); i++)
+		{
+			bounds.includeModel(this.modelQuadsWithoutSsao.get(i));
+		}
+		
+		
+		// everything below the lowest face that points up is solid,
+		// unless there's a face below it that points down
+		Arrays.fill(this.lowestTopY, Integer.MAX_VALUE);
+		int up = EDhDirection.UP.faceIndex;
+		int down = EDhDirection.DOWN.faceIndex;
+		this.lowerTopY(this.opaqueQuads[up], columnWidth, false);
+		this.lowerTopY(this.slopedQuads[up], columnWidth, false);
+		this.lowerTopY(this.opaqueQuads[down], columnWidth, true);
+		
+		int width = ColumnRenderSource.WIDTH;
+		int cellWidth = width / LodMeshBounds.OCCLUDER_CELLS;
+		for (int cellX = 0; cellX < LodMeshBounds.OCCLUDER_CELLS; cellX++)
+		{
+			for (int cellZ = 0; cellZ < LodMeshBounds.OCCLUDER_CELLS; cellZ++)
+			{
+				int minY = Integer.MAX_VALUE;
+				for (int x = cellX * cellWidth; x < (cellX + 1) * cellWidth; x++)
+				{
+					for (int z = cellZ * cellWidth; z < (cellZ + 1) * cellWidth; z++)
+					{
+						int topY = this.lowestTopY[x * width + z];
+						// columns without a face have a hole
+						minY = Math.min(minY, (topY == Integer.MAX_VALUE) ? LodMeshBounds.NO_OCCLUDER : topY);
+					}
+				}
+				bounds.occluderY[cellX * LodMeshBounds.OCCLUDER_CELLS + cellZ] = minY;
+			}
+		}
+		return bounds;
+	}
+	private void lowerTopY(ArrayList<BufferQuad> quads, int columnWidth, boolean isBottom)
+	{
+		int width = ColumnRenderSource.WIDTH;
+		for (int i = 0; i < quads.size(); i++)
+		{
+			BufferQuad quad = quads.get(i);
+			int topY = quad.y;
+			if (quad.slopeUnit != 0)
+			{
+				int maxDrop = 0;
+				for (int corner = 0; corner < 4; corner++)
+				{
+					maxDrop = Math.max(maxDrop, (quad.slopeDrops >>> (corner * Byte.SIZE)) & 0xFF);
+				}
+				topY -= (maxDrop * quad.slopeUnit + SLOPE_UNITS_PER_BLOCK - 1) / SLOPE_UNITS_PER_BLOCK;
+			}
+			
+			int maxX = Math.min(width, (quad.x + quad.widthEastWest + columnWidth - 1) / columnWidth);
+			int maxZ = Math.min(width, (quad.z + quad.widthNorthSouthOrHeight + columnWidth - 1) / columnWidth);
+			for (int x = Math.max(0, quad.x / columnWidth); x < maxX; x++)
+			{
+				for (int z = Math.max(0, quad.z / columnWidth); z < maxZ; z++)
+				{
+					int index = x * width + z;
+					if (isBottom)
+					{
+						if (topY <= this.lowestTopY[index])
+						{
+							// floating
+							this.lowestTopY[index] = LodMeshBounds.NO_OCCLUDER;
+						}
+					}
+					else
+					{
+						this.lowestTopY[index] = Math.min(this.lowestTopY[index], topY - 1);
+					}
+				}
+			}
+		}
 	}
 	
 	private void putQuad(ByteBuffer bb, BufferQuad quad)
@@ -1056,6 +1239,7 @@ public class LodQuadBuilder implements AutoCloseable
 	{
 		returnQuadsToCache(this.bufferQuadCacheList, this.opaqueQuads);
 		returnQuadsToCache(this.bufferQuadCacheList, this.transparentQuads);
+		returnQuadsToCache(this.bufferQuadCacheList, this.slopedQuads);
 		returnQuadsToCache(this.bufferQuadCacheList, this.opaqueModelQuads);
 		returnQuadsToCache(this.bufferQuadCacheList, this.transparentModelQuads);
 		returnQuadsToCache(this.bufferQuadCacheList, this.modelQuadsWithoutSsao);

@@ -25,16 +25,21 @@ public class BlazeDhGenericObjectRenderer {}
 #else
 
 #if MC_VER <= MC_26_2_0
+import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.pipeline.BlendFunction;
 import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.systems.RenderSystem;
 #else
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.commands.CommandEncoder;
 import com.mojang.renderpearl.api.device.GpuDevice;
 import com.mojang.blaze3d.systems.RenderSystem;
 #endif
+import com.mojang.blaze3d.buffers.Std140Builder;
 
 #if MC_VER <= MC_26_2_0
 import com.mojang.blaze3d.vertex.VertexFormat;
@@ -58,11 +63,11 @@ import com.seibel.distanthorizons.api.objects.render.DhApiRenderableBox;
 import com.seibel.distanthorizons.api.objects.render.DhApiRenderableBoxGroupShading;
 import com.seibel.distanthorizons.common.render.blaze.objects.BlazeGenericObjectVertexContainer;
 import com.seibel.distanthorizons.common.render.blaze.util.BlazeDhVertexFormatUtil;
+import com.seibel.distanthorizons.common.render.blaze.util.BlazeUniformUtil;
 import com.seibel.distanthorizons.common.render.blaze.wrappers.BlazeVertexFormatBuilder;
 import com.seibel.distanthorizons.common.render.blaze.wrappers.RenderPassWrapper;
 import com.seibel.distanthorizons.common.render.blaze.wrappers.RenderPipelineBuilderWrapper;
 import com.seibel.distanthorizons.common.render.blaze.wrappers.texture.BlazeTextureViewWrapper;
-import com.seibel.distanthorizons.common.render.blaze.wrappers.uniform.BlazeUniformBufferWrapper;
 import com.seibel.distanthorizons.common.wrappers.misc.LightMapWrapper;
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.logging.DhLogger;
@@ -79,6 +84,9 @@ import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IProfilerWrap
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.IDhApiGenericRenderer;
 import com.seibel.distanthorizons.coreapi.DependencyInjection.ApiEventInjector;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.Collection;
 
 /**
@@ -111,7 +119,16 @@ public class BlazeDhGenericObjectRenderer implements IDhApiGenericRenderer
 	
 	private RenderPipeline pipeline;
 	
-	private final BlazeUniformBufferWrapper vertUniformBufferWrapper = new BlazeUniformBufferWrapper("vertUniformBlock");
+	/** 
+	 * The uniforms of all groups are stored in the same buffer. <br> 
+	 * No graphics card needs a bigger alignment than this.
+	 */
+	private static final int UNIFORM_BYTE_STRIDE = 256;
+	private ByteBuffer uniformCpuBuffer = null;
+	private GpuBuffer uniformGpuBuffer = null;
+	
+	/** all groups that will be drawn by {@link #finishRendering} */
+	private final ArrayList<BlazeGenericObjectVertexContainer> queuedContainers = new ArrayList<>();
 	
 	
 	
@@ -206,31 +223,32 @@ public class BlazeDhGenericObjectRenderer implements IDhApiGenericRenderer
 			DhVec3d camPos = MC_RENDER.getCameraExactPosition();
 			
 			
-			// upload data //
+			// queue data //
 			
-			this.vertUniformBufferWrapper
-				.putVec3i(
+			// everything is uploaded together in finishRendering()
+			this.createUniformBuilder(this.queuedContainers.size())
+				.putIVec3(
 					LodUtil.getChunkPosFromDouble(boxGroup.getOriginBlockPos().x),
 					LodUtil.getChunkPosFromDouble(boxGroup.getOriginBlockPos().y),
 					LodUtil.getChunkPosFromDouble(boxGroup.getOriginBlockPos().z)
 				) // uOffsetChunk
-				.putVec3f(
+				.putVec3(
 					LodUtil.getSubChunkPosFromDouble(boxGroup.getOriginBlockPos().x),
 					LodUtil.getSubChunkPosFromDouble(boxGroup.getOriginBlockPos().y),
 					LodUtil.getSubChunkPosFromDouble(boxGroup.getOriginBlockPos().z)
 				) // uOffsetSubChunk
-				.putVec3i(
+				.putIVec3(
 					LodUtil.getChunkPosFromDouble(camPos.x),
 					LodUtil.getChunkPosFromDouble(camPos.y),
 					LodUtil.getChunkPosFromDouble(camPos.z)
 				) // uCameraPosChunk
-				.putVec3f(
+				.putVec3(
 					LodUtil.getSubChunkPosFromDouble(camPos.x),
 					LodUtil.getSubChunkPosFromDouble(camPos.y),
 					LodUtil.getSubChunkPosFromDouble(camPos.z)
 				) // uCameraPosSubChunk
 				
-				.putMat4f(projectionMvmMatrix) // uProjectionMvm
+				.putMat4f(DhMat4f.createJomlMatrix(projectionMvmMatrix)) // uProjectionMvm
 				.putInt(boxGroup.getSkyLight()) // uSkyLight
 				.putInt(boxGroup.getBlockLight()) // uBlockLight
 				
@@ -240,11 +258,47 @@ public class BlazeDhGenericObjectRenderer implements IDhApiGenericRenderer
 				.putFloat(shading.west)
 				.putFloat(shading.top)
 				.putFloat(shading.bottom)
-				
-				.finishAndUpload()
 			;
 		}
 		
+		this.queuedContainers.add((BlazeGenericObjectVertexContainer) boxGroup.getRenderVertexBufferContainer());
+	}
+	private Std140Builder createUniformBuilder(int index)
+	{
+		int offset = index * UNIFORM_BYTE_STRIDE;
+		if (this.uniformCpuBuffer == null || this.uniformCpuBuffer.capacity() < offset + UNIFORM_BYTE_STRIDE)
+		{
+			ByteBuffer oldBuffer = this.uniformCpuBuffer;
+			this.uniformCpuBuffer = ByteBuffer.allocateDirect(Math.max(offset * 2, 64 * UNIFORM_BYTE_STRIDE)).order(ByteOrder.nativeOrder());
+			if (oldBuffer != null)
+			{
+				oldBuffer.clear();
+				this.uniformCpuBuffer.put(oldBuffer);
+			}
+		}
+		
+		return Std140Builder.intoBuffer(this.uniformCpuBuffer.slice(offset, UNIFORM_BYTE_STRIDE).order(ByteOrder.nativeOrder()));
+	}
+	
+	/** draws all groups in a single render pass, starting one is expensive */
+	@Override
+	public void finishRendering(DhApiRenderParam apiRenderEventParam)
+	{
+		int groupCount = this.queuedContainers.size();
+		if (groupCount == 0)
+		{
+			return;
+		}
+		
+		// uniforms //
+		{
+			int byteCount = groupCount * UNIFORM_BYTE_STRIDE;
+			this.uniformGpuBuffer = BlazeUniformUtil.createBuffer("vertUniformBlock", this.uniformCpuBuffer.capacity(), this.uniformGpuBuffer);
+			this.uniformCpuBuffer.clear();
+			this.uniformCpuBuffer.limit(byteCount);
+			COMMAND_ENCODER.writeToBuffer(new GpuBufferSlice(this.uniformGpuBuffer, 0, byteCount), this.uniformCpuBuffer);
+			this.uniformCpuBuffer.clear();
+		}
 		
 		
 		// rendering //
@@ -253,34 +307,31 @@ public class BlazeDhGenericObjectRenderer implements IDhApiGenericRenderer
 			BlazeDhMetaRenderer.INSTANCE.dhColorTextureWrapper,
 			BlazeDhMetaRenderer.INSTANCE.dhDepthTextureWrapper))
 		{
-			
-			// update instance data //
-			
-			BlazeGenericObjectVertexContainer vertexContainer = (BlazeGenericObjectVertexContainer) boxGroup.getRenderVertexBufferContainer();
-			
-			LightMapWrapper lightMapWrapper = (LightMapWrapper) renderEventParam.lightmap;
+			LightMapWrapper lightMapWrapper = (LightMapWrapper) ((RenderParam) apiRenderEventParam).lightmap;
 			BlazeTextureViewWrapper lightmapTextureViewWrapper = lightMapWrapper.getTextureViewWrapper();
 			renderPassWrapper.bindTexture("uLightMap", lightmapTextureViewWrapper);
 			
-			
-			
-			// Bind instance data //
-			
-			renderPassWrapper.setUniform("vertUniformBlock", this.vertUniformBufferWrapper);
-			
 			// set pipeline
 			renderPassWrapper.setPipeline(this.pipeline);
-			renderPassWrapper.setIndexBuffer(vertexContainer.indexGpuBuffer);
 			
-			renderPassWrapper.setVertexBuffer(vertexContainer.vboGpuBuffer);
 			
-			// Draw instanced
-			if (vertexContainer.uploadedBoxCount > 0)
+			for (int i = 0; i < groupCount; i++)
 			{
+				BlazeGenericObjectVertexContainer vertexContainer = this.queuedContainers.get(i);
+				if (vertexContainer.uploadedBoxCount <= 0)
+				{
+					continue;
+				}
+				
+				renderPassWrapper.setUniform("vertUniformBlock", new GpuBufferSlice(this.uniformGpuBuffer, (long) i * UNIFORM_BYTE_STRIDE, UNIFORM_BYTE_STRIDE));
+				renderPassWrapper.setIndexBuffer(vertexContainer.indexGpuBuffer);
+				renderPassWrapper.setVertexBuffer(vertexContainer.vboGpuBuffer);
+				
 				// 36 = 6 faces * 6 verticies per face
 				renderPassWrapper.drawIndexed(vertexContainer.uploadedBoxCount * 36);
 			}
 		}
+		this.queuedContainers.clear();
 	}
 	private String getRenderPassName() { return "distantHorizons:GenericObjectRenderer"; }
 	
@@ -305,9 +356,10 @@ public class BlazeDhGenericObjectRenderer implements IDhApiGenericRenderer
 		// close is called outside the render thread and buffer closing must be done on the render thread
 		RenderThreadTaskHandler.INSTANCE.queueRunningOnRenderThread("Generic Obj Cleanup", () ->
 		{
-			if (this.vertUniformBufferWrapper != null)
+			if (this.uniformGpuBuffer != null)
 			{
-				this.vertUniformBufferWrapper.close();
+				this.uniformGpuBuffer.close();
+				this.uniformGpuBuffer = null;
 			}
 		});
 	}

@@ -28,6 +28,8 @@ layout (std140) uniform vertUniqueUniformBlock
 layout (std140) uniform vertSharedUniformBlock 
 { 
     bool uIsWhiteWorld;
+    // true if the section positions are stored in the buffer instead of uModelOffset
+    bool uUsesSharedBuffer;
     
     float uWorldYOffset;
     float uMircoOffset;
@@ -70,10 +72,12 @@ vec2 TAAJitter(vec2 coord, float w)
 void main()
 {
     #ifdef DH_COMPILED_WITH_SHADERC
-    DhVertex vertex = dh_decodeVertex(gl_VertexIndex);
+    int vertexIndex = gl_VertexIndex;
     #else
-    DhVertex vertex = dh_decodeVertex(gl_VertexID);
+    int vertexIndex = gl_VertexID;
     #endif
+    DhVertex vertex = dh_decodeVertex(vertexIndex);
+    ivec3 modelOffset = uUsesSharedBuffer ? dh_readSectionPosition(vertexIndex) : uModelOffset;
     vec3 vPosition = vertex.position;
     uint meta = vertex.meta;
     
@@ -85,7 +89,7 @@ void main()
     vModelUv = vertex.modelUv;
     vUsesModelUv = vertex.flags & DH_MODEL_UV_FLAG;
     
-    ivec3 relOffset = uModelOffset - uCorseCameraPos; // ints needed for extreme (10 million +) distances
+    ivec3 relOffset = modelOffset - uCorseCameraPos; // ints needed for extreme (10 million +) distances
     vertexWorldPos = vPosition.xyz + (vec3(relOffset) - uFineCameraPos);
     
     float vertexYPos = vPosition.y + uWorldYOffset;

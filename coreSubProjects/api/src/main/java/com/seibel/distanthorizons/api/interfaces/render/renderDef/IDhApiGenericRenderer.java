@@ -46,6 +46,12 @@ public interface IDhApiGenericRenderer extends AutoCloseable
 	 */
 	void postRender(DhApiRenderParam renderEventParam);
 	
+	/**
+	 * Called once after all groups were given to {@link #render(DhApiRenderParam, IDhApiRenderableBoxGroup)}. <br>
+	 * Can be used to draw all groups together.
+	 */
+	default void finishRendering(DhApiRenderParam renderEventParam) { }
+	
 	@Override void close();
 	
 	
