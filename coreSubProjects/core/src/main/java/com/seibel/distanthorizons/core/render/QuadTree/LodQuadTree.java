@@ -90,6 +90,10 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	 * This is a {@link ConcurrentLinkedQueue} because new sections can be added to this list via the world generator threads.
 	 */
 	private final ConcurrentLinkedQueue<Long> sectionsToReload = new ConcurrentLinkedQueue<>();
+	
+	private static final long ADJACENT_RELOAD_DELAY_IN_MS = 4_000L;
+	/** when sections next to a changed section should be added to {@link LodQuadTree#sectionsToReload} */
+	private final ConcurrentHashMap<Long, Long> adjacentReloadTimeByPos = new ConcurrentHashMap<>();
 	private final IDhClientLevel level;
 	/** 
 	 * Note: this doesn't lock all operations as some other threads/operations
@@ -866,6 +870,18 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	
 	private void reloadQueuedSections()
 	{
+		if (!this.adjacentReloadTimeByPos.isEmpty())
+		{
+			long nowMs = System.currentTimeMillis();
+			this.adjacentReloadTimeByPos.forEach((adjacentPos, reloadTimeMs) ->
+			{
+				if (reloadTimeMs <= nowMs && this.adjacentReloadTimeByPos.remove(adjacentPos, reloadTimeMs))
+				{
+					this.sectionsToReload.add(adjacentPos);
+				}
+			});
+		}
+		
 		Long pos;
 		HashSet<Long> positionsToRequeue = new HashSet<>();
 		while ((pos = this.sectionsToReload.poll()) != null)
@@ -1550,14 +1566,15 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		// this is done to prevent accidentally using old cached data
 		
 		this.sectionsToReload.add(pos);
+		// also uses the newest version of the adjacent sections
+		this.adjacentReloadTimeByPos.remove(pos);
 		
 		// the adjacent locations also need to be updated to make sure lighting
 		// and water updates correctly, otherwise oceans may have walls
 		// and lights may not show up over LOD borders
 		for (EDhDirection direction : EDhDirection.CARDINAL_COMPASS)
 		{
-			long adjacentPos = DhSectionPos.getAdjacentPos(pos, direction);
-			this.sectionsToReload.add(adjacentPos);
+			this.queueAdjacentPosToReload(DhSectionPos.getAdjacentPos(pos, direction));
 		}
 		
 		// fluid diagonals are only used at the block detail level
@@ -1566,12 +1583,18 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			// diagonal sections use this section's corner for their fluid surfaces
 			long northPos = DhSectionPos.getAdjacentPos(pos, EDhDirection.NORTH);
 			long southPos = DhSectionPos.getAdjacentPos(pos, EDhDirection.SOUTH);
-			this.sectionsToReload.add(DhSectionPos.getAdjacentPos(northPos, EDhDirection.WEST));
-			this.sectionsToReload.add(DhSectionPos.getAdjacentPos(northPos, EDhDirection.EAST));
-			this.sectionsToReload.add(DhSectionPos.getAdjacentPos(southPos, EDhDirection.WEST));
-			this.sectionsToReload.add(DhSectionPos.getAdjacentPos(southPos, EDhDirection.EAST));
+			this.queueAdjacentPosToReload(DhSectionPos.getAdjacentPos(northPos, EDhDirection.WEST));
+			this.queueAdjacentPosToReload(DhSectionPos.getAdjacentPos(northPos, EDhDirection.EAST));
+			this.queueAdjacentPosToReload(DhSectionPos.getAdjacentPos(southPos, EDhDirection.WEST));
+			this.queueAdjacentPosToReload(DhSectionPos.getAdjacentPos(southPos, EDhDirection.EAST));
 		}
 	}
+	/** 
+	 * Only the edge of an adjacent section changes, so that isn't urgent. <br>
+	 * When a large area is generated all sections would be created again up to 8 times without waiting.
+	 */
+	private void queueAdjacentPosToReload(long pos)
+	{ this.adjacentReloadTimeByPos.putIfAbsent(pos, System.currentTimeMillis() + ADJACENT_RELOAD_DELAY_IN_MS); }
 	
 	//endregion external render requests
 	

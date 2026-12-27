@@ -123,7 +123,7 @@
   "distanthorizons.config.client.seedTerrain.maxTasks":
     "Areas Generated At Once",
   "distanthorizons.config.client.seedTerrain.maxTasks.@tooltip":
-    "Higher fills the horizon faster but uses more CPU.",
+    "How many areas can be fully generated at the same time.\nHigher fills the detailed distance faster but uses more CPU.",
   "distanthorizons.config.client.seedTerrain.keepTerrainUntilChunksLoad":
     "Keep Terrain Until Chunks Load",
   "distanthorizons.config.client.seedTerrain.keepTerrainUntilChunksLoad.@tooltip":
