@@ -102,6 +102,8 @@ public final class SeedNoise
 			return (int) (product >> 32);
 		}
 		
+		public boolean nextBoolean() { return (this.nextLong() & 1L) != 0L; }
+		
 		public RandomFactory fork() { return new RandomFactory(this.nextLong(), this.nextLong()); }
 	}
 	

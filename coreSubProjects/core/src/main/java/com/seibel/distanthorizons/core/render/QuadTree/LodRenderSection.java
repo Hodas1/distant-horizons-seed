@@ -35,6 +35,8 @@ import com.seibel.distanthorizons.core.dataObjects.transformers.FullDataToRender
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.enums.EDhDirection;
 import com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataSourceProviderV2;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedMeshBuilder;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrain;
 import com.seibel.distanthorizons.core.level.IDhClientLevel;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
@@ -266,6 +268,30 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 	{
 		// one definition for the whole build
 		AbstractDhApiRenderDefinition renderDefinition = OverrideInjector.INSTANCE.get(AbstractDhApiRenderDefinition.class);
+		
+		// unexplored terrain can be created without any LOD data
+		int dataDetailLevel = DhSectionPos.getDetailLevel(this.pos) - DhSectionPos.SECTION_MINIMUM_DETAIL_LEVEL;
+		SeedTerrain seedTerrain = this.fullDataSourceProvider.getSeedTerrain();
+		if (seedTerrain != null
+			&& dataDetailLevel >= SeedMeshBuilder.MIN_DATA_DETAIL_LEVEL
+			&& this.fullDataSourceProvider.onlyHasSeedTerrain(this.pos))
+		{
+			boolean enableTransparency = Config.Client.Advanced.Graphics.Quality.transparency.get() == EDhApiTransparency.COMPLETE;
+			LodQuadBuilder lodQuadBuilder = LodQuadBuilder.getBuilder(enableTransparency, this.clientLevelWrapper, renderDefinition);
+			try
+			{
+				SeedMeshBuilder.build(seedTerrain, this.pos, lodQuadBuilder);
+				this.pendingCoverage = FULL_COVERAGE;
+				return lodQuadBuilder;
+			}
+			catch (Exception e)
+			{
+				lodQuadBuilder.close();
+				LOGGER.error("Unexpected error while calculating terrain for LodRenderSection ["+DhSectionPos.toString(this.pos)+"], Error: [" + e.getMessage() + "].", e);
+				return null;
+			}
+		}
+		
 		try (ColumnRenderSource thisRenderSource = this.getRenderSourceForPos(this.pos, null, renderDefinition))
 		{
 			if (thisRenderSource == null)
@@ -343,8 +369,8 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 		try (FullDataSourceV2 fullDataSource =
 			// no direction means get the center LOD		
 			(direction == null)
-				? this.fullDataSourceProvider.get(finalPos)
-				: this.fullDataSourceProvider.getAdjForDirection(finalPos, adjDirection))
+				? this.fullDataSourceProvider.getForRendering(finalPos)
+				: this.fullDataSourceProvider.getAdjForRendering(finalPos, adjDirection))
 		{
 			if (direction == null)
 			{

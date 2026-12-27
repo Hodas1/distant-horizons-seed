@@ -52,6 +52,10 @@ import com.mojang.blaze3d.platform.Monitor;
 import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
+import com.mojang.datafixers.util.Pair;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedBiomeTable;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrain;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrainSolver;
 import com.seibel.distanthorizons.core.render.CameraZoom;
 import com.seibel.distanthorizons.core.util.WorldGenUtil;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
@@ -62,12 +66,16 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -346,6 +354,63 @@ public class SeedWorldProvider implements ISeedWorldProvider
 		
 		WorldGenUtil.seedForestChecker = new SeedForests(ghostLevel);
 		return ServerLevelWrapper.getWrapper(ghostLevel);
+	}
+	
+	@Override
+	@Nullable
+	public SeedTerrain createSeedTerrain(@NotNull IClientLevelWrapper clientLevelWrapper)
+	{
+		// the other dimensions use different formulas
+		if (getDimension(clientLevelWrapper) != Level.OVERWORLD)
+		{
+			return null;
+		}
+		
+		try
+		{
+			long seed = this.findSeed(clientLevelWrapper)
+				.orElseThrow(() -> new IllegalStateException("No matching seed configured."));
+			long startMs = System.currentTimeMillis();
+			SeedTerrainSolver solver = new SeedTerrainSolver(seed, SeedWorldProvider::openGameFile);
+			SeedBiomeTable biomeTable = new SeedBiomeTable(createBiomeBoxes());
+			SeedTerrain terrain = new SeedTerrain(clientLevelWrapper, seed, solver, biomeTable);
+			LOGGER.info("Distant terrain will be calculated directly from the seed, prepared in ["+(System.currentTimeMillis() - startMs)+"] ms.");
+			return terrain;
+		}
+		catch (Exception e)
+		{
+			LOGGER.error("Unable to calculate terrain directly from the seed, the slower generator will be used instead. Error: ["+e.getMessage()+"].", e);
+			return null;
+		}
+	}
+	/** @param path inside of vanilla's world generation data */
+	@Nullable
+	private static InputStream openGameFile(String path) { return Minecraft.class.getResourceAsStream("/data/minecraft/worldgen/" + path); }
+	
+	/** Where Minecraft places each surface biome. */
+	private static List<SeedBiomeTable.Box> createBiomeBoxes()
+	{
+		ArrayList<SeedBiomeTable.Box> boxes = new ArrayList<>();
+		Climate.ParameterList<ResourceKey<Biome>> parameters = MultiNoiseBiomeSourceParameterList.knownPresets().get(MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD);
+		for (Pair<Climate.ParameterPoint, ResourceKey<Biome>> pair : parameters.values())
+		{
+			Climate.ParameterPoint point = pair.getFirst();
+			if (point.depth().min() > 0 || point.depth().max() < 0)
+			{
+				// underground
+				continue;
+			}
+			boxes.add(new SeedBiomeTable.Box(
+				pair.getSecond().identifier().toString(),
+				new long[] {
+					point.temperature().min(), point.temperature().max(),
+					point.humidity().min(), point.humidity().max(),
+					point.continentalness().min(), point.continentalness().max(),
+					point.erosion().min(), point.erosion().max(),
+					point.weirdness().min(), point.weirdness().max()
+				}));
+		}
+		return boxes;
 	}
 	
 	@Override

@@ -39,7 +39,11 @@ import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos2D;
 import com.seibel.distanthorizons.core.util.LodUtil;
 import com.seibel.distanthorizons.core.util.WorldGenUtil;
+import com.seibel.distanthorizons.core.enums.EDhDirection;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrain;
+import com.seibel.distanthorizons.core.util.objects.pooling.PhantomArrayList.PhantomArrayListCheckout;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftClientWrapper;
+import it.unimi.dsi.fastutil.bytes.ByteArrayList;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
@@ -66,6 +70,10 @@ public class RemoteFullDataSourceProvider extends GeneratedFullDataSourceProvide
 	/** true when missing LODs are generated locally from the world's seed instead of being requested from the server */
 	private volatile boolean usingSeedGeneration = false;
 	public void setUsingSeedGeneration(boolean usingSeedGeneration) { this.usingSeedGeneration = usingSeedGeneration; }
+	/** if present terrain that's farther away doesn't have to be generated or saved */
+	@Nullable
+	private volatile SeedTerrain seedTerrain = null;
+	public void setSeedTerrain(@Nullable SeedTerrain seedTerrain) { this.seedTerrain = seedTerrain; }
 	
 	private final Set<Long> visitedPositions = Collections.newSetFromMap(CacheBuilder.newBuilder()
 			.expireAfterWrite(20, TimeUnit.MINUTES)
@@ -109,6 +117,12 @@ public class RemoteFullDataSourceProvider extends GeneratedFullDataSourceProvide
 	@Override
 	protected EDhApiWorldGenerationStep getRequiredWorldGenStep(long pos)
 	{
+		if (this.getSeedTerrain() != null)
+		{
+			// rough terrain is always there, only the finished one is worth generating
+			return EDhApiWorldGenerationStep.FEATURES;
+		}
+		
 		EDhApiWorldGenerationStep step = super.getRequiredWorldGenStep(pos);
 		return (this.usingSeedGeneration && step == EDhApiWorldGenerationStep.SURFACE)
 			? WorldGenUtil.SEED_ROUGH_STEP
@@ -167,6 +181,10 @@ public class RemoteFullDataSourceProvider extends GeneratedFullDataSourceProvide
 				&& MC_CLIENT != null)
 			{
 				int maxBlockDistance = Config.Client.SeedTerrain.maxDistanceInChunks.get() * LodUtil.CHUNK_WIDTH;
+				if (this.getSeedTerrain() != null)
+				{
+					maxBlockDistance = Math.min(maxBlockDistance, WorldGenUtil.getMaxRegenDistanceInBlocks());
+				}
 				if (WorldGenUtil.getNearestFirstPriority(pos, new DhBlockPos2D(MC_CLIENT.getPlayerBlockPos()), null) > maxBlockDistance)
 				{
 					return false;
@@ -221,6 +239,68 @@ public class RemoteFullDataSourceProvider extends GeneratedFullDataSourceProvide
 		}
 		
 		return super.get(pos);
+	}
+	
+	
+	
+	//==============//
+	// seed terrain //
+	//==============//
+	
+	@Override
+	@Nullable
+	public SeedTerrain getSeedTerrain() { return this.usingSeedGeneration ? this.seedTerrain : null; }
+	
+	@Override
+	@Nullable
+	public FullDataSourceV2 getForRendering(long pos)
+	{
+		FullDataSourceV2 dataSource = this.get(pos);
+		SeedTerrain terrain = this.getSeedTerrain();
+		if (dataSource != null && terrain != null)
+		{
+			terrain.fillMissingColumns(dataSource, null);
+		}
+		return dataSource;
+	}
+	@Override
+	@Nullable
+	public FullDataSourceV2 getAdjForRendering(long pos, EDhDirection direction)
+	{
+		FullDataSourceV2 dataSource = this.getAdjForDirection(pos, direction);
+		SeedTerrain terrain = this.getSeedTerrain();
+		if (dataSource != null && terrain != null)
+		{
+			terrain.fillMissingColumns(dataSource, direction);
+		}
+		return dataSource;
+	}
+	
+	@Override
+	public boolean onlyHasSeedTerrain(long pos)
+	{
+		if (this.getSeedTerrain() == null)
+		{
+			return false;
+		}
+		if (!this.repo.existsWithKey(pos))
+		{
+			return true;
+		}
+		
+		try (PhantomArrayListCheckout checkout = ARRAY_LIST_POOL.checkoutByteArrays(1))
+		{
+			ByteArrayList generationSteps = checkout.getByteArray(0, FullDataSourceV2.WIDTH * FullDataSourceV2.WIDTH);
+			this.repo.getColumnGenerationStepForPos(pos, generationSteps);
+			for (int i = 0; i < generationSteps.size(); i++)
+			{
+				if (SeedTerrain.isFinished(generationSteps.getByte(i)))
+				{
+					return false;
+				}
+			}
+			return true;
+		}
 	}
 	
 	

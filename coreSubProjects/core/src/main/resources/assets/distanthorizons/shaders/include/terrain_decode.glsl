@@ -14,6 +14,7 @@ const uint DH_RECORD_DIRECTION_MASK = 7u;
 const uint DH_RECORD_MODEL_FLAG = 8u;
 const uint DH_RECORD_MODEL_UV_FLAG = 16u;
 const uint DH_RECORD_FLAT_NEAR_SIDE_FLAG = 32u;
+const uint DH_RECORD_SLOPED_FLAG = 64u;
 // flag bits of the per-vertex formats, see EDhApiTerrainVertexFormat
 const uint DH_MODEL_UV_FLAG = 1u;
 const uint DH_FLAT_NEAR_SIDE_FLAG = 2u;
@@ -176,6 +177,12 @@ DhVertex dh_decodeVertex(int vertexIndex)
 
 	// lowered fluid corners, in 256ths of a block
 	uint cornerDrop = (lastWords.y >> (8u * uint(corner))) & 0xFFu;
+	if ((directionAndFlags & DH_RECORD_SLOPED_FLAG) != 0u)
+	{
+		// sloped terrain can be a lot steeper
+		cornerDrop *= lastWords.w >> 16u;
+		microOffset = ivec3(0);
+	}
 	vertex.position = blockPos + cornerOffset - vec3(0.0, float(cornerDrop) / 256.0, 0.0);
 
 	uint microBits = dh_microOffsetBits(microOffset.x, 0u) | dh_microOffsetBits(microOffset.y, 2u) | dh_microOffsetBits(microOffset.z, 4u);

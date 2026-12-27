@@ -76,6 +76,12 @@ public class LodQuadBuilder implements AutoCloseable
 	private static final int RECORD_MODEL_FLAG              =   0b1000;
 	private static final int RECORD_MODEL_UV_FLAG           =  0b10000;
 	private static final int RECORD_FLAT_NEAR_SIDE_FLAG     = 0b100000;
+	private static final int RECORD_SLOPED_FLAG             = 0b1000000;
+	/** where the size of a drop is stored in a sloped record's last word */
+	private static final int RECORD_SLOPE_UNIT_SHIFT = 16;
+	
+	/** the heights of sloped faces are multiples of 1 / this */
+	public static final int SLOPE_UNITS_PER_BLOCK = 256;
 	
 	private static final int RECORD_BLOCK_ID_MASK = 0xFFFFFF;
 	private static final int RECORD_MATERIAL_SHIFT = 24;
@@ -350,6 +356,32 @@ public class LodQuadBuilder implements AutoCloseable
 		quadList.add(quad);
 	}
 	
+	/** @return false if the vertices of sloped faces will be moved to the next whole block */
+	public boolean canUseSubBlockHeights() { return this.vertexFormat != EDhApiTerrainVertexFormat.POS_META_COLOR_MATERIAL_NORMAL_TEXTURE; }
+	
+	/**
+	 * A face whose corners can have different heights, it's never merged.
+	 *
+	 * @param drops how far each corner is lowered, one byte per corner in the order of {@link LodQuadBuilder#DIRECTION_VERTEX_IBO_QUAD}
+	 * @param dropUnit the size of a single drop, see {@link LodQuadBuilder#SLOPE_UNITS_PER_BLOCK}
+	 * @param color has to be opaque
+	 */
+	public void addSlopedQuad(
+		EDhDirection direction,
+		int x, int y, int z,
+		int widthEastWest, int widthNorthSouthOrHeight,
+		int drops, int dropUnit,
+		int color, byte skyLight)
+	{
+		BufferQuad quad = this.getOrCreateBufferQuad();
+		quad.set((short) x, (short) y, (short) z, (short) widthEastWest, (short) widthNorthSouthOrHeight,
+			color, (short) 0, (byte) 0, 0, skyLight, (byte) 0, direction);
+		quad.slopeDrops = drops;
+		quad.slopeUnit = dropUnit;
+		// model quads aren't merged either
+		this.opaqueModelQuads.add(quad);
+	}
+	
 	//endregion add quads
 	
 	
@@ -521,6 +553,12 @@ public class LodQuadBuilder implements AutoCloseable
 	
 	private void putQuad(ByteBuffer bb, BufferQuad quad)
 	{
+		if (quad.slopeUnit != 0)
+		{
+			this.putSlopedQuad(bb, quad);
+			return;
+		}
+		
 		if (quad.modelQuad != null)
 		{
 			if (this.vertexFormat == EDhApiTerrainVertexFormat.POS_TEXTURE_SIZE_COLORS_OFFSET_BLOCK_MATERIAL_META)
@@ -675,6 +713,64 @@ public class LodQuadBuilder implements AutoCloseable
 		if (this.vertexFormat == EDhApiTerrainVertexFormat.POS_TEXTURE_SIZE_COLORS_OFFSET_BLOCK_MATERIAL_META)
 		{
 			this.putBoxRecord(bb, quad, topColor, bottomColor, cornerDrops);
+		}
+	}
+	
+	private void putSlopedQuad(ByteBuffer bb, BufferQuad quad)
+	{
+		if (this.vertexFormat == EDhApiTerrainVertexFormat.POS_TEXTURE_SIZE_COLORS_OFFSET_BLOCK_MATERIAL_META)
+		{
+			int color = this.toRgbaWord(quad.color);
+			bb.putInt((quad.x & 0xFFFF) | (quad.y << 16));
+			bb.putInt(quad.z & 0xFFFF);
+			bb.putInt((quad.widthEastWest & 0xFFFF) | (quad.widthNorthSouthOrHeight << 16));
+			bb.putInt(color);
+			bb.putInt(color);
+			bb.putInt(quad.slopeDrops);
+			bb.putInt((quad.blockId & RECORD_BLOCK_ID_MASK) | (quad.irisBlockMaterialId << RECORD_MATERIAL_SHIFT));
+			bb.putInt(packRecordLight(quad.skyLight, quad.blockLight) 
+				| ((quad.direction.faceIndex | RECORD_SLOPED_FLAG) << 8) 
+				| (quad.slopeUnit << RECORD_SLOPE_UNIT_SHIFT));
+			return;
+		}
+		
+		int[][] quadBase = DIRECTION_VERTEX_IBO_QUAD[quad.direction.faceIndex];
+		for (int i = 0; i < quadBase.length; i++)
+		{
+			int first = quadBase[i][0];
+			int second = quadBase[i][1];
+			int dx = 0;
+			int dy = 0;
+			int dz = 0;
+			switch (quad.direction.axis)
+			{
+				case X: // ZY
+					dy = second * quad.widthNorthSouthOrHeight;
+					dz = first * quad.widthEastWest;
+					break;
+				case Y: // XZ
+					dx = first * quad.widthEastWest;
+					dz = second * quad.widthNorthSouthOrHeight;
+					break;
+				default: // XY
+					dx = first * quad.widthEastWest;
+					dy = second * quad.widthNorthSouthOrHeight;
+					break;
+			}
+			
+			int y = (quad.y + dy) * SLOPE_UNITS_PER_BLOCK - ((quad.slopeDrops >>> (i * Byte.SIZE)) & 0xFF) * quad.slopeUnit;
+			if (!this.canUseSubBlockHeights())
+			{
+				y += SLOPE_UNITS_PER_BLOCK / 2;
+			}
+			this.putVertex(bb, (short) (quad.x + dx), (short) (y / SLOPE_UNITS_PER_BLOCK), (short) (quad.z + dz),
+				quad.color,
+				(byte) quad.direction.faceIndex, quad.irisBlockMaterialId,
+				quad.skyLight, quad.blockLight,
+				(short) 0,
+				0, 0, 0,
+				(byte) 0, (byte) (y % SLOPE_UNITS_PER_BLOCK), (byte) 0,
+				BOX_FACE_UV_FLAG, (byte) 0, (byte) 0, (short) 0);
 		}
 	}
 	

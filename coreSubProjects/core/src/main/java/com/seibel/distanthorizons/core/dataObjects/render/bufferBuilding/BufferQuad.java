@@ -75,6 +75,10 @@ public final class BufferQuad
 	public int modelOffsetX256;
 	public int modelOffsetY256;
 	public int modelOffsetZ256;
+	/** if not 0 this is a sloped face, see {@link LodQuadBuilder#addSlopedQuad} */
+	public int slopeUnit;
+	/** how far each corner is lowered, one byte per corner */
+	public int slopeDrops;
 	/** flat models less than 1/16 from a side */
 	public boolean isFlatNearSide;
 	
@@ -125,6 +129,8 @@ public final class BufferQuad
 		this.modelOffsetX256 = 0;
 		this.modelOffsetY256 = 0;
 		this.modelOffsetZ256 = 0;
+		this.slopeUnit = 0;
+		this.slopeDrops = 0;
 		this.isFlatNearSide = false;
 		this.sortKeyEastWest = computeSortKey(direction, true);
 		this.sortKeyNorthSouth = computeSortKey(direction, false);

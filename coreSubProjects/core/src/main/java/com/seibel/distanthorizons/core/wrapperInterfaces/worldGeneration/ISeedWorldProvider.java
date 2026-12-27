@@ -17,10 +17,12 @@
 
 package com.seibel.distanthorizons.core.wrapperInterfaces.worldGeneration;
 
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrain;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IServerLevelWrapper;
 import com.seibel.distanthorizons.coreapi.interfaces.dependencyInjection.IBindable;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Provides hidden server levels that use the same seed as the multiplayer
@@ -39,6 +41,10 @@ public interface ISeedWorldProvider extends IBindable
 	 */
 	@NotNull
 	IServerLevelWrapper getOrCreateServerLevel(@NotNull IClientLevelWrapper clientLevelWrapper) throws Exception;
+	
+	/** @return null if this level's terrain can't be calculated directly from the seed */
+	@Nullable
+	SeedTerrain createSeedTerrain(@NotNull IClientLevelWrapper clientLevelWrapper);
 	
 	/** @return how many generation tasks may run at once right now, 0 if nothing should be generated */
 	int getMaxConcurrentTasks();

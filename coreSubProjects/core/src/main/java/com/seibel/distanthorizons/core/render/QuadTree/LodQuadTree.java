@@ -30,6 +30,7 @@ import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.enums.EDhDirection;
 import com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataSourceProviderV2;
 import com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataUpdatePropagatorV2;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedMeshBuilder;
 import com.seibel.distanthorizons.core.generation.tasks.DataSourceRetrievalResult;
 import com.seibel.distanthorizons.core.generation.tasks.ERetrievalResultState;
 import com.seibel.distanthorizons.core.level.IDhClientLevel;
@@ -1202,10 +1203,25 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		}
 	}
 	
+	/** at half the distance sections are always replaced by ones with a higher detail level */
+	private static final int SEED_QUEUE_DISTANCE_MULTIPLIER = 3;
+	
 	/** Does nothing if the missing positions are already queued. */
 	private void tryQueuePosForRetrieval(long pos)
 	{
 		byte worldGenDetail = DhSectionPos.getDetailLevel(pos);
+		
+		if (this.fullDataSourceProvider.getSeedTerrain() != null)
+		{
+			// Everything farther away is calculated when it's needed.
+			// If the player gets closer the section will be replaced by smaller ones before they are needed.
+			long maxDistance = (long) WorldGenUtil.getMaxRegenDistanceInBlocks() * SEED_QUEUE_DISTANCE_MULTIPLIER;
+			if (WorldGenUtil.getNearestFirstPriority(pos, this.getCenterBlockPos(), null) > maxDistance)
+			{
+				return;
+			}
+			worldGenDetail = DhSectionPos.SECTION_BLOCK_DETAIL_LEVEL;
+		}
 		
 		// Full detail takes a lot longer to generate, start with rough terrain so there's something to see.
 		// It's also applied to the smaller sections, which are then replaced starting next to the player.
@@ -1419,7 +1435,8 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		
 		// Don't allow zooming for LODs that will be missing child nodes.
 		// Doing so will cause holes/missing LODs.
-		boolean allowZooming = DhSectionPos.getDetailLevel(targetSectionPos) < FullDataUpdatePropagatorV2.HIGHEST_DOWNSAMPLE_DETAIL_LEVEL;
+		boolean allowZooming = DhSectionPos.getDetailLevel(targetSectionPos) < FullDataUpdatePropagatorV2.HIGHEST_DOWNSAMPLE_DETAIL_LEVEL
+			|| this.fullDataSourceProvider.getSeedTerrain() != null;
 		if (allowZooming)
 		{
 			// LODs visible through a zoomed in camera appear closer than they actually are,
@@ -1452,9 +1469,12 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		byte minSectionDetailLevel = this.calcDetailLevelFromDistance(this.blockRenderDistanceDiameter); // get the minimum allowed detail level
 		minSectionDetailLevel -= 1; // -1 so corners can't render lower than their adjacent neighbors. space
 		minSectionDetailLevel = (byte) Math.min(minSectionDetailLevel, this.treeRootDetailLevel); // don't allow rendering lower detail sections than what the tree contains
+		int maxProvidedDetailLevel = (this.fullDataSourceProvider.getSeedTerrain() != null)
+			? SeedMeshBuilder.MAX_DATA_DETAIL_LEVEL
+			: FullDataSourceProviderV2.ROOT_SECTION_DETAIL_LEVEL - DhSectionPos.SECTION_BLOCK_DETAIL_LEVEL;
 		minSectionDetailLevel = (byte) Math.min(
 			minSectionDetailLevel, 
-			FullDataSourceProviderV2.ROOT_SECTION_DETAIL_LEVEL - DhSectionPos.SECTION_BLOCK_DETAIL_LEVEL); // the tree can only provide LODs as low as the provider has
+			maxProvidedDetailLevel); // the tree can only provide LODs as low as the provider has
 		this.minRootRenderDetailLevel = (byte) Math.max(minSectionDetailLevel, this.maxLeafRenderDetailLevel); // respect the user's selected max resolution if it is lower detail (IE they want 2x2 block, but minSectionDetailLevel is specifically for 1x1 block render resolution)
 	}
 	

@@ -189,6 +189,10 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 		this.lodRequestModule = new LodRequestModule(this,this, this.remoteDataSourceProvider, this::createLodRequestState);
 		
 		this.remoteDataSourceProvider.setUsingSeedGeneration(this.shouldUseSeedGeneration());
+		if (seedAvailable)
+		{
+			this.remoteDataSourceProvider.setSeedTerrain(this.seedWorldProvider.createSeedTerrain(this.levelWrapper));
+		}
 		this.clientside = new ClientLevelModule(this);
 		this.sessionConfigListener = this.networkState != null
 			? this.networkState.addSessionConfigListener(this.clientside::onGeneratorPlanChanged)
