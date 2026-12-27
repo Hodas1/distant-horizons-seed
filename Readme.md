@@ -14,6 +14,7 @@ This project isn't affiliated with or supported by the Distant Horizons team. Pl
 - **Forests, snow, villages, temples and outposts** in the distance, simplified. Closer than 32 chunks (adjustable) everything has its real shape.
 - **Fast rendering.** Distant terrain is drawn from a few shared buffers, and terrain hidden behind mountains is skipped.
 - **No holes while moving.** Distant terrain stays visible until the real chunks have loaded.
+- **Terrain ahead first.** While you move, terrain improves in rings around you, and each ring starts with the direction you're going. This also works at elytra speed, where generation was paused before. Can be turned off with **Improve Terrain Ahead First**.
 - **Soft, rounded terrain edge** that fades into the sky.
 - **FPS limits.** Generation pauses below 70 FPS while moving, 40 while standing still and 30 while zoomed in. All three can be changed.
 - **Zoom key** (hold <kbd>C</kbd> by default) with adjustable strength. The zoomed area gets more detail first.
@@ -31,12 +32,24 @@ Measured with Minecraft 26.3, a render distance of 1000 chunks and an i5-10400F 
 
 At 4096 chunks the horizon is 65,536 blocks away, it was complete after about 20 seconds and ran at about 355 FPS (without a limit, and with the detailed distance set to 0). Farther terrain would be about one pixel high.
 
+Flying at about 39 blocks per second (elytra with rockets), without an FPS limit:
+
+| | Previous version | This version |
+|---|---|---|
+| Terrain about to be reached that already has its real shape, 26.3 | 26% | 86% |
+| Same on 26.2 | 7% | 57% |
+| Average FPS on 26.3 | 379 | 341 |
+| Average FPS on 26.2 | 234 | 207 |
+
+This uses about 1.5 to 2 times as much CPU while flying. Below the FPS limit generation still pauses.
+
 These are single runs on one computer, yours will be different.
 
 ### Known limits
 
 - Calculated terrain isn't exact. Compared with really generated terrain, 76% of the heights were identical and 93% differed by at most 2 blocks. Caves, overhangs and small details are missing.
 - The Nether and the End are only calculated on Minecraft 26.3 and newer.
+- At elytra speed, terrain to your left and right mostly stays simplified until you slow down.
 - Shaders (Iris) weren't tested with the new renderer.
 
 ## Requirements

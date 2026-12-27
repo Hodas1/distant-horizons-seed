@@ -38,6 +38,7 @@ import com.seibel.distanthorizons.api.enums.worldGeneration.EDhApiWorldGeneratio
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos2D;
 import com.seibel.distanthorizons.core.util.LodUtil;
+import com.seibel.distanthorizons.core.render.PlayerMotion;
 import com.seibel.distanthorizons.core.util.WorldGenUtil;
 import com.seibel.distanthorizons.core.enums.EDhDirection;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrain;
@@ -146,7 +147,7 @@ public class RemoteFullDataSourceProvider extends GeneratedFullDataSourceProvide
 			IFullDataSourceRetrievalQueue queue = this.worldGenQueueRef.get();
 			if (queue != null
 				&& !queue.getCanRegenerate()
-				&& queue.getWaitingTaskCount() >= MAX_WAITING_SEED_TASKS)
+				&& queue.getWaitingTaskCount() >= getMaxWaitingSeedTasks())
 			{
 				return false;
 			}
@@ -155,6 +156,7 @@ public class RemoteFullDataSourceProvider extends GeneratedFullDataSourceProvide
 		return this.canQueueRetrievalNow(!this.usingSeedGeneration); 
 	}
 	private static final int MAX_WAITING_SEED_TASKS = 24;
+	private static int getMaxWaitingSeedTasks() { return PlayerMotion.getCurrent().isMoving ? WorldGenUtil.MAX_WAITING_SEED_TASKS_WHILE_MOVING : MAX_WAITING_SEED_TASKS; }
 	/** on top of the normal limit, otherwise filling the horizon would never leave a free slot */
 	private static final int EXTRA_WAITING_SEED_REGEN_TASKS = 16;
 	
@@ -165,7 +167,7 @@ public class RemoteFullDataSourceProvider extends GeneratedFullDataSourceProvide
 		{
 			IFullDataSourceRetrievalQueue queue = this.worldGenQueueRef.get();
 			return queue != null
-				&& queue.getWaitingTaskCount() < MAX_WAITING_SEED_TASKS + EXTRA_WAITING_SEED_REGEN_TASKS
+				&& queue.getWaitingTaskCount() < getMaxWaitingSeedTasks() + (PlayerMotion.getCurrent().isMoving ? 0 : EXTRA_WAITING_SEED_REGEN_TASKS)
 				&& this.canQueueRetrievalNow(false);
 		}
 		return super.canQueueRegenerationNow();

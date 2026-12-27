@@ -40,6 +40,7 @@ import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos;
 import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos2D;
 import com.seibel.distanthorizons.core.pos.DhSectionPos;
 import com.seibel.distanthorizons.core.render.CameraZoom;
+import com.seibel.distanthorizons.core.render.PlayerMotion;
 import com.seibel.distanthorizons.core.render.RenderBufferHandler;
 import com.seibel.distanthorizons.core.render.renderer.DebugWireframeHandler;
 import com.seibel.distanthorizons.core.render.renderer.BeaconRenderHandler;
@@ -144,6 +145,9 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	
 	private long lastRegenTaskCountQueryMs = 0L;
 	private long cachedRegenTaskCount = 0L;
+	private long lastOutdatedTaskCheckMs = 0L;
+	/** has to stay the same during a tick, otherwise parents and children would expect different detail levels */
+	private PlayerMotion tickMotion = PlayerMotion.getCurrent();
 	/** render loads finished as of the last tick */
 	private int lastCompletedRenderLoadCount = 0;
 	/** render loads held back this tick, world gen waits on them */
@@ -272,6 +276,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	{
 		// this data will be updated as we walk through the tree
 		this.tickNodeHolder.clear();
+		this.tickMotion = PlayerMotion.getCurrent();
 		
 		
 		//===================//
@@ -482,6 +487,8 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		//===================//
 		//region
 		
+		this.removeOutdatedRetrievalTasks(playerPos);
+		
 		// queue full data retrieval (world gen) requests if needed
 		if (this.threadPoolCanAcceptWorldGenTasks()
 			&& this.fullDataSourceProvider.canQueueRetrievalNow()
@@ -663,7 +670,9 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			// detail levels finer than their own distance alone would request.
 			// Rendering them at the finer level keeps the tree consistent and only
 			// affects a thin shell of sections around the zoom cone.
-			if (CameraZoom.INSTANCE.magnification > CameraZoom.NOT_ZOOMED_MAGNIFICATION)
+			// The same goes for what's ahead of a moving player.
+			if (CameraZoom.INSTANCE.magnification > CameraZoom.NOT_ZOOMED_MAGNIFICATION
+				|| this.tickMotion.isMoving)
 			{
 				return this.onDesiredDetailLevel(quadNode, parentNode);
 			}
@@ -920,6 +929,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			return;
 		}
 		
+		PlayerMotion motion = this.tickMotion;
 		// the zoom can change during the sort
 		CameraZoom zoom = CameraZoom.INSTANCE.copy();
 		boolean zoomedIn = (zoom.magnification > CameraZoom.NOT_ZOOMED_MAGNIFICATION);
@@ -993,6 +1003,17 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 				}
 			}
 			
+			if (motion.isMoving && !zoomedIn)
+			{
+				// ring by ring, starting with what the player is moving towards
+				int aPriority = motion.getRingPriority(aParentSectionPos, playerPos, 1.0);
+				int bPriority = motion.getRingPriority(bParentSectionPos, playerPos, 1.0);
+				if (aPriority != bPriority)
+				{
+					return Integer.compare(aPriority, bPriority);
+				}
+			}
+			
 			// closer parents first so siblings load together
 			int aParentBlockDistance = DhSectionPos.getChebyshevSignedBlockDistance(aParentSectionPos, playerPos);
 			int bParentBlockDistance = DhSectionPos.getChebyshevSignedBlockDistance(bParentSectionPos, playerPos);
@@ -1037,6 +1058,70 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	//=================================//
 	//region world gen
 	
+	/**
+	 * Tasks that were queued before the player moved on would otherwise
+	 * have to be finished before anything ahead of them could be queued. <br>
+	 * Removed tasks are queued again once they are important enough.
+	 */
+	private void removeOutdatedRetrievalTasks(DhBlockPos2D playerPos)
+	{
+		PlayerMotion motion = this.tickMotion;
+		long nowMs = System.currentTimeMillis();
+		if (!motion.isMoving
+			|| nowMs - this.lastOutdatedTaskCheckMs < MS_BETWEEN_OUTDATED_TASK_CHECKS
+			|| !this.fullDataSourceProvider.retrieveNearestFirst())
+		{
+			return;
+		}
+		this.lastOutdatedTaskCheckMs = nowMs;
+		
+		HashSet<Long> waitingPosSet = new HashSet<>();
+		this.fullDataSourceProvider.removeRetrievalRequestIf((long pos) ->
+		{
+			synchronized (waitingPosSet)
+			{
+				waitingPosSet.add(pos);
+			}
+			return false;
+		});
+		if (waitingPosSet.isEmpty())
+		{
+			return;
+		}
+		
+		// everything that could be generated next
+		int maxDistance = WorldGenUtil.getMaxRegenDistanceInBlocks();
+		ArrayList<Integer> priorityList = new ArrayList<>();
+		HashMap<Long, Integer> waitingPriorityByPos = new HashMap<>();
+		for (long pos : waitingPosSet)
+		{
+			int priority = WorldGenUtil.getGenerationPriority(pos, playerPos, null, motion);
+			waitingPriorityByPos.put(pos, priority);
+			priorityList.add(priority);
+		}
+		for (long pos : this.missingGenerationPosSet)
+		{
+			if (!waitingPosSet.contains(pos)
+				&& (maxDistance < 0 || WorldGenUtil.getNearestFirstPriority(pos, playerPos, null) <= maxDistance))
+			{
+				priorityList.add(WorldGenUtil.getGenerationPriority(pos, playerPos, null, motion));
+			}
+		}
+		if (priorityList.size() <= WorldGenUtil.MAX_WAITING_SEED_TASKS_WHILE_MOVING)
+		{
+			return;
+		}
+		
+		Collections.sort(priorityList);
+		int maxPriority = priorityList.get(WorldGenUtil.MAX_WAITING_SEED_TASKS_WHILE_MOVING - 1);
+		this.fullDataSourceProvider.removeRetrievalRequestIf((long pos) ->
+		{
+			Integer priority = waitingPriorityByPos.get(pos);
+			return priority != null && priority > maxPriority;
+		});
+	}
+	private static final long MS_BETWEEN_OUTDATED_TASK_CHECKS = 500L;
+	
 	private void startQueuedRetrievalTasks(DhBlockPos2D playerPos)
 	{
 		// sort the nodes from nearest to farthest
@@ -1048,10 +1133,11 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		if (nearestFirst)
 		{
 			DhVec3f lookVector = WorldGenUtil.getLookVectorOrNull();
+			PlayerMotion motion = PlayerMotion.getCurrent();
 			for (int i = 0; i < this.sortedMissingPosList.size(); i++)
 			{
 				long pos = this.sortedMissingPosList.get(i);
-				priorityByPos.put(pos, WorldGenUtil.getNearestFirstPriority(pos, playerPos, lookVector));
+				priorityByPos.put(pos, WorldGenUtil.getGenerationPriority(pos, playerPos, lookVector, motion));
 			}
 		}
 		this.sortedMissingPosList.sort((posA, posB) ->
@@ -1480,6 +1566,13 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 				
 				EDhApiMaxHorizontalResolution maxHorizontalResolution = Config.Client.Advanced.Graphics.Quality.maxHorizontalResolution.get();
 				return this.calcDetailLevelFromDistance(blockDistance, maxHorizontalResolution.detailLevel);
+			}
+			
+			// have the detail ready before the player gets there
+			PlayerMotion motion = this.tickMotion;
+			if (motion.isMoving)
+			{
+				blockDistance = motion.getUpcomingDistance(playerPos, targetBlockPosX, targetBlockPosZ);
 			}
 		}
 		

@@ -112,6 +112,10 @@
     "Share Terrain With Other Players",
   "distanthorizons.config.client.seedTerrain.shareTerrain.@tooltip":
     "Only used if the server has the \"Distant Horizons Share\" plugin.\n\nShows the terrain other players explored or generated, and lets them see yours.\nPlayers that are close to each other also split up what has to be generated.",
+  "distanthorizons.config.client.seedTerrain.prioritizeMovement":
+    "Improve Terrain Ahead First",
+  "distanthorizons.config.client.seedTerrain.prioritizeMovement.@tooltip":
+    "While you are moving terrain is improved in rings around you, in each ring starting with what you are moving towards.\nThe faster you are the farther ahead it's prepared.\n\nIf disabled the closest terrain always goes first.",
   "distanthorizons.config.client.seedTerrain.minFps":
     "Stop Generating Below (FPS)",
   "distanthorizons.config.client.seedTerrain.minFps.@tooltip":
@@ -127,7 +131,7 @@
   "distanthorizons.config.client.seedTerrain.maxTasks":
     "Areas Generated At Once",
   "distanthorizons.config.client.seedTerrain.maxTasks.@tooltip":
-    "How many areas can be fully generated at the same time.\nHigher fills the detailed distance faster but uses more CPU.",
+    "How many areas can be fully generated at the same time, one more is used while flying.\nHigher fills the detailed distance faster but uses more CPU.",
   "distanthorizons.config.client.seedTerrain.keepTerrainUntilChunksLoad":
     "Keep Terrain Until Chunks Load",
   "distanthorizons.config.client.seedTerrain.keepTerrainUntilChunksLoad.@tooltip":

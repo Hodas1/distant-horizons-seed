@@ -23,6 +23,7 @@ import com.seibel.distanthorizons.core.api.internal.ClientApi;
 import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.util.LodUtil;
+import com.seibel.distanthorizons.core.util.WorldGenUtil;
 import com.seibel.distanthorizons.core.util.ThreadUtil;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftSharedWrapper;
 import org.jetbrains.annotations.NotNull;
@@ -176,7 +177,7 @@ public class ThreadPoolUtil
 	 */
 	public static boolean worldGenThreadsCanRun()
 	{
-		if (cameraMovingFast())
+		if (cameraMovingFast(getMaxWorldGenSpeed()))
 		{
 			return false;
 		}
@@ -197,7 +198,7 @@ public class ThreadPoolUtil
 	
 	public static boolean updatePropagatorThreadsCanRun()
 	{
-		if (cameraMovingFast())
+		if (cameraMovingFast(DEFAULT_MAX_SPEED))
 		{
 			return false;
 		}
@@ -225,7 +226,25 @@ public class ThreadPoolUtil
 	
 	
 	
-	private static boolean cameraMovingFast()
+	/** a little bit slower than max elytra speed */
+	private static final double DEFAULT_MAX_SPEED = LodUtil.ROCKET_ELYTRA_SPEED_IN_BLOCKS_PER_SEC - 10.0;
+	/** faster than this the generator can't finish anything before the player is past it */
+	private static final double MAX_SEED_WORLD_GEN_SPEED = 80.0;
+	
+	/**
+	 * Terrain generated from a seed starts with what the player is moving towards,
+	 * only runs a few tasks at once, and already stops if the FPS is too low. <br>
+	 * That makes it useful while flying as well.
+	 */
+	private static double getMaxWorldGenSpeed()
+	{
+		boolean generatingAhead = WorldGenUtil.seedMaxRegenDistanceInBlocks >= 0
+			&& Config.Client.SeedTerrain.prioritizeMovement.get();
+		return generatingAhead ? MAX_SEED_WORLD_GEN_SPEED : DEFAULT_MAX_SPEED;
+	}
+	
+	/** @param maxAllowedSpeed in blocks per second */
+	private static boolean cameraMovingFast(double maxAllowedSpeed)
 	{
 		if (!Config.Common.WorldGenerator.pauseIfMovingQuickly.get())
 		{
@@ -233,8 +252,6 @@ public class ThreadPoolUtil
 		}
 		
 		double cameraSpeed = ClientApi.INSTANCE.getAvgCameraSpeed();
-		// stop these threads if moving a little bit slower than max elytra speed
-		double maxAllowedSpeed = (LodUtil.ROCKET_ELYTRA_SPEED_IN_BLOCKS_PER_SEC - 10.0);
 		if (cameraSpeed > maxAllowedSpeed)
 		{
 			// pause if the user is moving too fast

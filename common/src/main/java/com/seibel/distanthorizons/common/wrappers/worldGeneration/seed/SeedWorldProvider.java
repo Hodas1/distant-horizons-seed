@@ -66,6 +66,7 @@ import com.seibel.distanthorizons.core.generation.seedterrain.SeedSurface;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrain;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrainSolver;
 import com.seibel.distanthorizons.core.render.CameraZoom;
+import com.seibel.distanthorizons.core.render.PlayerMotion;
 import com.seibel.distanthorizons.core.util.WorldGenUtil;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IServerLevelWrapper;
@@ -304,7 +305,19 @@ public class SeedWorldProvider implements ISeedWorldProvider
 	//region
 	
 	@Override
-	public int getMaxConcurrentTasks() { return this.isPausedByLowFps() ? 0 : Config.Client.SeedTerrain.maxTasks.get(); }
+	public int getMaxConcurrentTasks()
+	{
+		if (this.isPausedByLowFps())
+		{
+			return 0;
+		}
+		
+		// a single task can't keep up with a flying player
+		boolean movingFast = PlayerMotion.getCurrent().blocksPerSecond > FAST_BLOCKS_PER_SECOND;
+		return Config.Client.SeedTerrain.maxTasks.get() + (movingFast ? 1 : 0);
+	}
+	/** faster than sprinting */
+	private static final double FAST_BLOCKS_PER_SECOND = 12.0;
 	
 	@Override
 	public boolean isPausedByLowFps()

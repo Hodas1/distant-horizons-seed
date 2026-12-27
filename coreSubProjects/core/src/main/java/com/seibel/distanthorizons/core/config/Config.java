@@ -154,6 +154,17 @@ public class Config
 					+ "")
 				.build();
 			
+			public static ConfigEntry<Boolean> prioritizeMovement = new ConfigEntry.Builder<Boolean>()
+				.set(true)
+				.comment(""
+					+ "While you are moving terrain is improved in rings around you, \n"
+					+ "in each ring starting with what you are moving towards. \n"
+					+ "The faster you are the farther ahead it's prepared. \n"
+					+ "\n"
+					+ "If disabled the closest terrain always goes first, no matter where you are going. \n"
+					+ "")
+				.build();
+			
 			public static ConfigUISpacer performanceSpacer = new ConfigUISpacer.Builder().build();
 			
 			public static ConfigEntry<Integer> minFps = new ConfigEntry.Builder<Integer>()
@@ -188,7 +199,7 @@ public class Config
 			public static ConfigEntry<Integer> maxTasks = new ConfigEntry.Builder<Integer>()
 				.setMinDefaultMax(1, 1, 64)
 				.comment(""
-					+ "How many areas can be fully generated at the same time. \n"
+					+ "How many areas can be fully generated at the same time, one more is used while flying. \n"
 					+ "Higher fills the detailed distance faster but uses more CPU. \n"
 					+ "Doesn't change how fast the terrain past the detailed distance is shown. \n"
 					+ "")

@@ -26,6 +26,7 @@ import com.seibel.distanthorizons.core.file.fullDatafile.IDataSourceUpdateListen
 import com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataSourceProviderV2;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos2D;
+import com.seibel.distanthorizons.core.render.PlayerMotion;
 import com.seibel.distanthorizons.core.render.QuadTree.LodQuadTree;
 import com.seibel.distanthorizons.core.render.RenderBufferHandler;
 import com.seibel.distanthorizons.core.render.renderer.GenericRenderHandler;
@@ -125,6 +126,8 @@ public class ClientLevelModule implements Closeable, IDataSourceUpdateListenerFu
 			// player position allows multi-cam mods to work better
 			quadTreeTickBlockPos = new DhBlockPos2D(MC_CLIENT.getPlayerBlockPos());
 		}
+		
+		PlayerMotion.Tracker.INSTANCE.update(quadTreeTickBlockPos.x, quadTreeTickBlockPos.z, System.nanoTime() / 1_000_000L);
 		
 		clientRenderState.quadtree.tryTick(quadTreeTickBlockPos);
 	}

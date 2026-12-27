@@ -20,6 +20,7 @@ import com.seibel.distanthorizons.core.sql.DbConnectionClosedException;
 import com.seibel.distanthorizons.core.util.ExceptionUtil;
 import com.seibel.distanthorizons.core.util.ThreadUtil;
 import com.seibel.distanthorizons.core.render.CameraZoom;
+import com.seibel.distanthorizons.core.render.PlayerMotion;
 import com.seibel.distanthorizons.core.util.WorldGenUtil;
 import com.seibel.distanthorizons.core.util.threading.PriorityTaskPicker;
 import com.seibel.distanthorizons.core.util.threading.ThreadPoolUtil;
@@ -677,14 +678,16 @@ public class FullDataUpdatePropagatorV2 implements IDebugRenderable, AutoCloseab
 			}
 		}
 		
-		LongArrayList nearbyPosList = this.provider.repo.getChildPositionsToRegen(
-			playerBlockPos.getX(), playerBlockPos.getZ(),
-			maxBlockDistance, MAX_SEED_REGEN_TASKS * 6);
-		// forests that are slightly farther away go first
 		DhBlockPos2D playerBlockPos2D = new DhBlockPos2D(playerBlockPos.getX(), playerBlockPos.getZ());
+		PlayerMotion motion = PlayerMotion.getCurrent();
+		DhBlockPos2D searchCenterPos = motion.getUpcomingPos(playerBlockPos2D);
+		LongArrayList nearbyPosList = this.provider.repo.getChildPositionsToRegen(
+			searchCenterPos.x, searchCenterPos.z,
+			maxBlockDistance, MAX_SEED_REGEN_TASKS * 6);
+		// what the player is moving towards, and forests that are slightly farther away, go first
 		nearbyPosList.sort((LongComparator) (long posA, long posB) -> Integer.compare(
-			WorldGenUtil.getNearestFirstPriority(posA, playerBlockPos2D, null),
-			WorldGenUtil.getNearestFirstPriority(posB, playerBlockPos2D, null)));
+			WorldGenUtil.getGenerationPriority(posA, playerBlockPos2D, null, motion),
+			WorldGenUtil.getGenerationPriority(posB, playerBlockPos2D, null, motion)));
 		// otherwise tasks that are already running would use up the limit
 		nearbyPosList.removeIf((long pos) -> this.generatingPosSet.contains(pos));
 		if (nearbyPosList.size() > maxTaskCount)

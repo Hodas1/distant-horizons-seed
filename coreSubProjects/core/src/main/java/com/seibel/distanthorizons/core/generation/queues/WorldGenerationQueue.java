@@ -50,6 +50,7 @@ import com.seibel.distanthorizons.core.util.objects.DataCorruptedException;
 import com.seibel.distanthorizons.core.util.objects.RollingAverage;
 import com.seibel.distanthorizons.core.util.objects.UncheckedInterruptedException;
 import com.seibel.distanthorizons.core.util.LodUtil;
+import com.seibel.distanthorizons.core.render.PlayerMotion;
 import com.seibel.distanthorizons.core.util.threading.PriorityTaskPicker;
 import com.seibel.distanthorizons.core.util.threading.ThreadPoolUtil;
 import com.seibel.distanthorizons.core.world.DhApiWorldProxy;
@@ -307,6 +308,7 @@ public class WorldGenerationQueue implements IFullDataSourceRetrievalQueue, IDeb
 		
 		
 		DhVec3f lookVector = (this.maxConcurrentTasksSupplier != null) ? WorldGenUtil.getLookVectorOrNull() : null;
+		PlayerMotion motion = PlayerMotion.getCurrent();
 		
 		// find the closest task
 		TaskDistancePair closestTaskPair = this.waitingTaskByPos.reduceEntries(1024,
@@ -316,7 +318,7 @@ public class WorldGenerationQueue implements IFullDataSourceRetrievalQueue, IDeb
 				DataSourceRetrievalTask task = entry.getValue();
 				if (this.maxConcurrentTasksSupplier != null)
 				{
-					return new TaskDistancePair(task, WorldGenUtil.getNearestFirstPriority(task.pos, targetPos, lookVector));
+					return new TaskDistancePair(task, WorldGenUtil.getGenerationPriority(task.pos, targetPos, lookVector, motion));
 				}
 				
 				int distance = DhSectionPos.getCenterBlockPos(task.pos).chebyshevDist(targetPos);

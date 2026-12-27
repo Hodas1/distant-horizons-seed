@@ -12,6 +12,7 @@ import com.seibel.distanthorizons.core.pos.DhSectionPos;
 import com.seibel.distanthorizons.core.util.math.DhVec3f;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftRenderWrapper;
 import com.seibel.distanthorizons.core.render.CameraZoom;
+import com.seibel.distanthorizons.core.render.PlayerMotion;
 import org.jetbrains.annotations.Nullable;
 import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos2D;
 import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos;
@@ -80,6 +81,24 @@ public class WorldGenUtil
 				&& forestChecker.test(pos))
 			? FOREST_DISTANCE_MULTIPLIER
 			: 1.0;
+	}
+	
+	/** a longer queue would have to be emptied before terrain ahead of the player could be generated */
+	public static final int MAX_WAITING_SEED_TASKS_WHILE_MOVING = 8;
+	
+	/**
+	 * The same as {@link WorldGenUtil#getNearestFirstPriority} while the player is standing still or zoomed in,
+	 * otherwise what they're moving towards goes first.
+	 *
+	 * @param motion get this once per sort via {@link PlayerMotion#getCurrent()} since it can change while sorting
+	 * @return lower numbers should be generated first
+	 */
+	public static int getGenerationPriority(long pos, DhBlockPos2D playerPos, @Nullable DhVec3f lookVector, PlayerMotion motion)
+	{
+		boolean zoomedIn = CameraZoom.INSTANCE.magnification > CameraZoom.NOT_ZOOMED_MAGNIFICATION;
+		return (motion.isMoving && !zoomedIn)
+			? motion.getRingPriority(pos, playerPos, getForestDistanceMultiplier(pos))
+			: getNearestFirstPriority(pos, playerPos, lookVector);
 	}
 	
 	/** @return true if the position can be seen while the player is zoomed in */
