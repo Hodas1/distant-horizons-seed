@@ -110,7 +110,7 @@ public class SeedRoughDecorator
 		{
 			return Collections.emptyList();
 		}
-		return this.structures.getBuildings(minBlockX, minBlockZ, columnWidth * widthInColumns);
+		return this.structures.getBuildings(minBlockX, minBlockZ, columnWidth * widthInColumns, null);
 	}
 	
 	/** 

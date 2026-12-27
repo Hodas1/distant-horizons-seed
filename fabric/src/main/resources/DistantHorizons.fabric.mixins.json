@@ -11,7 +11,8 @@
     "server.MixinUtilBackgroundThread", 
     "server.MixinLevelTicks",
     "server.MixinServerLevelStructureManager",
-    "server.MixinStructureTemplatePalette"
+    "server.MixinStructureTemplatePalette",
+    "server.MixinJigsawPlacer"
   ],
   "client": [
     "client.MixinCameraZoom",

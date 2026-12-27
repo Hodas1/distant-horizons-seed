@@ -56,6 +56,7 @@ import com.mojang.datafixers.util.Pair;
 import com.seibel.distanthorizons.core.generation.seedterrain.ISeedStructureFinder;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedBiomeTable;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedBuilding;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedSurface;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrain;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrainSolver;
 import com.seibel.distanthorizons.core.render.CameraZoom;
@@ -383,7 +384,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 			long startMs = System.currentTimeMillis();
 			SeedTerrainSolver solver = new SeedTerrainSolver(seed, SeedWorldProvider::openGameFile);
 			SeedBiomeTable biomeTable = new SeedBiomeTable(createBiomeBoxes());
-			SeedTerrain terrain = new SeedTerrain(clientLevelWrapper, seed, solver, biomeTable, new GhostStructureFinder(clientLevelWrapper));
+			SeedTerrain terrain = new SeedTerrain(clientLevelWrapper, seed, solver, biomeTable, new GhostStructureFinder(clientLevelWrapper, new SeedSurface(solver, biomeTable)));
 			LOGGER.info("Distant terrain will be calculated directly from the seed, prepared in ["+(System.currentTimeMillis() - startMs)+"] ms.");
 			return terrain;
 		}
@@ -397,10 +398,15 @@ public class SeedWorldProvider implements ISeedWorldProvider
 	private static class GhostStructureFinder implements ISeedStructureFinder
 	{
 		private final IClientLevelWrapper clientLevelWrapper;
+		private final SeedSurface surface;
 		@Nullable
 		private SeedStructures structures = null;
 		
-		private GhostStructureFinder(IClientLevelWrapper clientLevelWrapper) { this.clientLevelWrapper = clientLevelWrapper; }
+		private GhostStructureFinder(IClientLevelWrapper clientLevelWrapper, SeedSurface surface) 
+		{ 
+			this.clientLevelWrapper = clientLevelWrapper; 
+			this.surface = surface;
+		}
 		
 		@Override
 		public List<SeedBuilding> getBuildings(int minBlockX, int minBlockZ, int blockWidth) throws Exception
@@ -410,7 +416,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 				IServerLevelWrapper ghostLevel = INSTANCE.getOrCreateServerLevel(this.clientLevelWrapper);
 				this.structures = Objects.requireNonNull(SeedGhostServer.getStructuresOrNull((ServerLevel) ghostLevel.getWrappedMcObject()));
 			}
-			return this.structures.getBuildings(minBlockX, minBlockZ, blockWidth);
+			return this.structures.getBuildings(minBlockX, minBlockZ, blockWidth, this.surface);
 		}
 	}
 	/** @param path inside of vanilla's world generation data */

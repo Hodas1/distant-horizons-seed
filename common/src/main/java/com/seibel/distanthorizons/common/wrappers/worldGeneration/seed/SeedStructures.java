@@ -28,8 +28,8 @@ import com.seibel.distanthorizons.common.wrappers.worldGeneration.chunkFileHandl
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.step.StepStructureStart;
 import com.seibel.distanthorizons.common.wrappers.block.BlockStateWrapper;
 import com.seibel.distanthorizons.common.wrappers.world.ServerLevelWrapper;
-import com.seibel.distanthorizons.core.generation.seedterrain.ISeedStructureFinder;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedBuilding;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedSurface;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IServerLevelWrapper;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
@@ -38,6 +38,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -45,6 +46,9 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 import net.minecraft.world.level.levelgen.GenerationStep;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
 import net.minecraft.world.level.levelgen.structure.ScatteredFeaturePiece;
@@ -59,6 +63,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -66,7 +71,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * Finds the structures that can be seen from above (villages, temples, outposts, etc.) 
  * without generating the terrain around them.
  */
-public class SeedStructures implements ISeedStructureFinder
+public class SeedStructures
 {
 	private static final DhLogger LOGGER = new DhLoggerBuilder().build();
 	
@@ -83,6 +88,9 @@ public class SeedStructures implements ISeedStructureFinder
 	/** the chunks a structure could be in, but the biome didn't allow it */
 	private final ConcurrentHashMap<Long, Boolean> emptyChunks = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<Long, List<SeedBuilding>> buildingsByChunk = new ConcurrentHashMap<>();
+	/** only used to find buildings, null until it's needed */
+	@Nullable
+	private volatile ChunkGenerator fastGenerator = null;
 	private volatile boolean errorLogged = false;
 	
 	
@@ -146,19 +154,19 @@ public class SeedStructures implements ISeedStructureFinder
 			return;
 		}
 		
-		if (!this.createStructures(chunk, this.surfaceStructures))
+		if (!this.createStructures(chunk, this.surfaceStructures, this.level.getChunkSource().getGenerator()))
 		{
 			this.emptyChunks.put(key, true);
 		}
 	}
 	/** @return true if there's a structure */
-	private boolean createStructures(ChunkAccess chunk, StructureGroup group)
+	private boolean createStructures(ChunkAccess chunk, StructureGroup group, ChunkGenerator generator)
 	{
 		// structure starts can't be created by multiple threads at once
 		StepStructureStart.STRUCTURE_PLACEMENT_LOCK.lock();
 		try
 		{
-			this.level.getChunkSource().getGenerator().createStructures(
+			generator.createStructures(
 				this.level.registryAccess(), group.state,
 				this.level.structureManager(), chunk,
 				this.level.getServer().getStructureTemplateManager(), this.level.dimension());
@@ -190,8 +198,12 @@ public class SeedStructures implements ISeedStructureFinder
 	//===========//
 	//region
 	
-	@Override
-	public List<SeedBuilding> getBuildings(int minBlockX, int minBlockZ, int blockWidth)
+	/** 
+	 * @param surface used to skip everything that can't exist, 
+	 * 					and because looking up the height is the slowest part of creating a village.
+	 * 					Null if the dimension's surface isn't known.
+	 */
+	public List<SeedBuilding> getBuildings(int minBlockX, int minBlockZ, int blockWidth, @Nullable SeedSurface surface)
 	{
 		ArrayList<SeedBuilding> buildings = new ArrayList<>();
 		int minChunkX = (minBlockX >> 4) - MAX_STRUCTURE_RADIUS_IN_CHUNKS;
@@ -202,7 +214,7 @@ public class SeedStructures implements ISeedStructureFinder
 		for (LongIterator iterator = chunks.iterator(); iterator.hasNext(); )
 		{
 			long key = iterator.nextLong();
-			for (SeedBuilding building : this.getBuildingsStartingInChunk((int) (key >> 32), (int) key))
+			for (SeedBuilding building : this.getBuildingsStartingInChunk((int) (key >> 32), (int) key, surface))
 			{
 				if (building.overlaps(minBlockX, minBlockZ, blockWidth))
 				{
@@ -212,7 +224,7 @@ public class SeedStructures implements ISeedStructureFinder
 		}
 		return buildings;
 	}
-	private List<SeedBuilding> getBuildingsStartingInChunk(int chunkX, int chunkZ)
+	private List<SeedBuilding> getBuildingsStartingInChunk(int chunkX, int chunkZ, @Nullable SeedSurface surface)
 	{
 		long key = toKey(chunkX, chunkZ);
 		List<SeedBuilding> cachedBuildings = this.buildingsByChunk.get(key);
@@ -221,9 +233,23 @@ public class SeedStructures implements ISeedStructureFinder
 			return cachedBuildings;
 		}
 		
+		if (surface != null && !this.farStructures.hasAllowedBiome(chunkX, chunkZ, surface))
+		{
+			this.buildingsByChunk.put(key, Collections.emptyList());
+			return Collections.emptyList();
+		}
+		
 		
 		ChunkAccess chunk = ChunkFileReader.CreateProtoChunk(this.level, new ChunkPos(chunkX, chunkZ));
-		this.createStructures(chunk, this.farStructures);
+		FastJigsawSpace.start();
+		try
+		{
+			this.createStructures(chunk, this.farStructures, this.getFastGenerator(surface));
+		}
+		finally
+		{
+			FastJigsawSpace.stop();
+		}
 		
 		ArrayList<SeedBuilding> buildings = new ArrayList<>();
 		for (StructureStart start : chunk.getAllStarts().values())
@@ -248,6 +274,22 @@ public class SeedStructures implements ISeedStructureFinder
 		List<SeedBuilding> result = buildings.isEmpty() ? Collections.emptyList() : buildings;
 		this.buildingsByChunk.put(key, result);
 		return result;
+	}
+	/** @return the normal generator if it isn't vanilla's */
+	private ChunkGenerator getFastGenerator(@Nullable SeedSurface surface)
+	{
+		if (surface == null)
+		{
+			return this.level.getChunkSource().getGenerator();
+		}
+		if (this.fastGenerator == null)
+		{
+			ChunkGenerator generator = this.level.getChunkSource().getGenerator();
+			this.fastGenerator = (generator instanceof NoiseBasedChunkGenerator)
+				? new FastHeightGenerator((NoiseBasedChunkGenerator) generator, surface)
+				: generator;
+		}
+		return this.fastGenerator;
 	}
 	@Nullable
 	private SeedBuilding toBuilding(StructurePiece piece, BuildingStyle style)
@@ -283,10 +325,36 @@ public class SeedStructures implements ISeedStructureFinder
 	//================//
 	//region
 	
+	/** 
+	 * The game searches the ground from top to bottom, 
+	 * using the exact height would only move a few buildings by a block. 
+	 */
+	private static class FastHeightGenerator extends NoiseBasedChunkGenerator
+	{
+		private final SeedSurface surface;
+		
+		private FastHeightGenerator(NoiseBasedChunkGenerator generator, SeedSurface surface)
+		{
+			super(generator.getBiomeSource(), generator.generatorSettings());
+			this.surface = surface;
+		}
+		
+		@Override
+		public int getBaseHeight(int blockX, int blockZ, Heightmap.Types type, LevelHeightAccessor heightAccessor, RandomState randomState)
+		{
+			int groundTopY = this.surface.getGroundTopY(blockX, blockZ);
+			boolean ignoreWater = (type == Heightmap.Types.OCEAN_FLOOR || type == Heightmap.Types.OCEAN_FLOOR_WG);
+			return ignoreWater ? groundTopY : Math.max(groundTopY, this.getSeaLevel());
+		}
+	}
+	
 	private static class StructureGroup
 	{
 		public final ChunkGeneratorStructureState state;
 		private final ArrayList<RandomSpreadStructurePlacement> placements = new ArrayList<>();
+		private final ArrayList<StructureSet> structureSets = new ArrayList<>();
+		/** in the same order as the placements, null until it's needed */
+		private boolean[] @Nullable [] allowedBiomes = null;
 		
 		private StructureGroup(ChunkGeneratorStructureState levelState, ChunkGenerator generator, List<Holder<StructureSet>> structureSets)
 		{
@@ -296,7 +364,43 @@ public class SeedStructures implements ISeedStructureFinder
 			for (Holder<StructureSet> structureSet : structureSets)
 			{
 				this.placements.add((RandomSpreadStructurePlacement) structureSet.value().placement());
+				this.structureSets.add(structureSet.value());
 			}
+		}
+		
+		/** 
+		 * The game would only notice an incorrect biome after it already created the first part of the structure. 
+		 * @return false if none of the structures can exist in this chunk
+		 */
+		public boolean hasAllowedBiome(int chunkX, int chunkZ, SeedSurface surface)
+		{
+			if (this.allowedBiomes == null)
+			{
+				String[] biomeNames = surface.getBiomeNames();
+				boolean[][] newAllowedBiomes = new boolean[this.placements.size()][biomeNames.length];
+				for (int i = 0; i < newAllowedBiomes.length; i++)
+				{
+					HashSet<String> allowedNames = new HashSet<>();
+					this.structureSets.get(i).structures().forEach((entry) -> 
+						entry.structure().value().biomes().forEach((biome) -> 
+							biome.unwrapKey().ifPresent((key) -> allowedNames.add(key.identifier().toString()))));
+					for (int biome = 0; biome < biomeNames.length; biome++)
+					{
+						newAllowedBiomes[i][biome] = allowedNames.contains(biomeNames[biome]);
+					}
+				}
+				this.allowedBiomes = newAllowedBiomes;
+			}
+			
+			for (int i = 0; i < this.placements.size(); i++)
+			{
+				if (this.placements.get(i).isStructureChunk(this.state, chunkX, chunkZ)
+					&& surface.hasBiomeNear(chunkX * 16 + 8, chunkZ * 16 + 8, 16, this.allowedBiomes[i]))
+				{
+					return true;
+				}
+			}
+			return false;
 		}
 		
 		/** 

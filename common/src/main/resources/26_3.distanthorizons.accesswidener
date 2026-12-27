@@ -57,3 +57,4 @@ mutable field net/minecraft/util/ThreadingDetector lock Ljava/util/concurrent/Se
 # hidden world used to generate terrain from a seed when connected to a server
 accessible method net/minecraft/server/ReloadableServerResources <init> (Lnet/minecraft/server/ReloadableServerRegistries$LoadResult;Lnet/minecraft/world/flag/FeatureFlagSet;Lnet/minecraft/commands/Commands$CommandSelection;Ljava/util/List;Lnet/minecraft/server/permissions/PermissionSet;Ljava/util/List;)V
 accessible field net/minecraft/server/MinecraftServer levels Ljava/util/Map;
+extendable class net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator

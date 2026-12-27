@@ -402,8 +402,10 @@ public final class SeedTerrainSolver
 		}
 	}
 	
-	private void solveClimate(Grid grid, int minBlockX, int minBlockZ, int step, int sizeX, int sizeZ)
+	void solveClimate(Grid grid, int minBlockX, int minBlockZ, int step, int sizeX, int sizeZ)
 	{
+		grid.ensureCapacity(sizeX * sizeZ);
+		
 		// what's still visible doubles with the size of the columns
 		float tolerance = Math.min(0.0006f * Math.max(1, step / 4), 0.012f);
 		SeedNoise.Normal[] noises = { this.continentsNoise, this.erosionNoise, this.ridgesNoise, this.temperatureNoise, this.vegetationNoise };
