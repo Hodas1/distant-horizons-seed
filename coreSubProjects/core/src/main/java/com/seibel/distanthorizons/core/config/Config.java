@@ -144,6 +144,16 @@ public class Config
 					+ "")
 				.build();
 			
+			public static ConfigEntry<Boolean> shareTerrain = new ConfigEntry.Builder<Boolean>()
+				.set(true)
+				.comment(""
+					+ "Only used if the server has the \"Distant Horizons Share\" plugin. \n"
+					+ "\n"
+					+ "Shows the terrain other players explored or generated, and lets them see yours. \n"
+					+ "Players that are close to each other also split up what has to be generated. \n"
+					+ "")
+				.build();
+			
 			public static ConfigUISpacer performanceSpacer = new ConfigUISpacer.Builder().build();
 			
 			public static ConfigEntry<Integer> minFps = new ConfigEntry.Builder<Integer>()

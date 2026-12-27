@@ -57,6 +57,10 @@ import org.jetbrains.annotations.Nullable;
 import javax.annotation.CheckForNull;
 import java.io.Closeable;
 import java.io.File;
+import com.seibel.distanthorizons.core.wrapperInterfaces.chunk.IChunkWrapper;
+import com.seibel.distanthorizons.core.multiplayer.shared.SharedTerrainClient;
+import com.seibel.distanthorizons.core.multiplayer.shared.SharedTerrainLevel;
+
 import java.io.IOException;
 import java.sql.SQLException;
 import java.util.*;
@@ -106,6 +110,10 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 	/** which kind of generator {@link DhClientLevel#lodRequestModule} is currently running */
 	private volatile boolean seedGeneratorRunning = false;
 	private volatile boolean closed = false;
+	
+	/** null if terrain can't be shared with other players */
+	@Nullable
+	private volatile SharedTerrainLevel sharedTerrain = null;
 	
 	@Nullable
 	private final SyncOnLoadRequestQueue syncOnLoadRequestQueue;
@@ -210,6 +218,13 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 		this.clientside.startRenderer();
 		LOGGER.info("Started DHLevel for " + this.levelWrapper + " with saves at " + this.saveStructure);
 	}
+	/** has to be called right after creating this level */
+	public void startSharingTerrain(SharedTerrainClient sharedTerrainClient)
+	{
+		SharedTerrainLevel sharedTerrain = new SharedTerrainLevel(sharedTerrainClient, this.levelWrapper, this.remoteDataSourceProvider, this.saveStructure.getSaveFolder(this.levelWrapper));
+		this.sharedTerrain = sharedTerrain;
+		this.remoteDataSourceProvider.setSharedTerrain(sharedTerrain);
+	}
 	private void registerNetworkHandlers()
 	{
 		assert this.networkEventSource != null;
@@ -291,6 +306,13 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 			if (this.syncOnLoadRequestQueue != null)
 			{
 				this.syncOnLoadRequestQueue.tick(new DhBlockPos2D(MC_CLIENT.getPlayerBlockPos()));
+			}
+			
+			// a server that has DH installed already knows about everything
+			if (this.sharedTerrain != null
+				&& (this.networkState == null || !this.networkState.isReady()))
+			{
+				this.sharedTerrain.tick(new DhBlockPos2D(MC_CLIENT.getPlayerBlockPos()));
 			}
 		}
 		catch (Exception e)
@@ -500,6 +522,11 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 				: this.seedGeneratorRunning ? (g+"active"+cf+", max tasks "+this.seedWorldProvider.getMaxConcurrentTasks()) 
 				: "waiting"));
 		}
+		String sharedTerrainString = (this.sharedTerrain != null) ? this.sharedTerrain.getDebugString() : null;
+		if (sharedTerrainString != null)
+		{
+			messageList.add(sharedTerrainString);
+		}
 		this.lodRequestModule.addDebugMenuStringsToList(messageList);
 		if (this.syncOnLoadRequestQueue != null)
 		{
@@ -521,6 +548,16 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 	//region
 	
 	@Override
+	public void updateChunkAsync(IChunkWrapper chunkWrapper, int chunkHash)
+	{
+		super.updateChunkAsync(chunkWrapper, chunkHash);
+		if (this.sharedTerrain != null)
+		{
+			this.sharedTerrain.onChunkUpdated(chunkWrapper.getChunkPos());
+		}
+	}
+	
+	@Override
 	public String toString() { return "DhClientLevel{" + this.getClientLevelWrapper().getDhIdentifier() + "}"; }
 	
 	@Override
@@ -530,6 +567,10 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 		if (this.lodRequestModule != null)
 		{
 			this.lodRequestModule.close();
+		}
+		if (this.sharedTerrain != null)
+		{
+			this.sharedTerrain.close();
 		}
 		
 		if (this.networkEventSource != null)

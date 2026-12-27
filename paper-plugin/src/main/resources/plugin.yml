@@ -1,0 +1,21 @@
+name: DistantHorizonsShare
+version: '${version}'
+main: io.github.hodas1.dhshare.SharePlugin
+api-version: '1.21'
+description: Collects the distant terrain that players explored or generated and shares it with everyone who has the Distant Horizons (seed) mod.
+website: https://github.com/Hodas1/distant-horizons-seed
+commands:
+  dhshare:
+    description: Shows how much terrain is shared.
+    usage: /dhshare
+    permission: distanthorizonsshare.status
+permissions:
+  distanthorizonsshare.download:
+    description: Receive the terrain other players explored or generated.
+    default: true
+  distanthorizonsshare.upload:
+    description: Contribute explored and generated terrain.
+    default: true
+  distanthorizonsshare.status:
+    description: Use /dhshare.
+    default: op

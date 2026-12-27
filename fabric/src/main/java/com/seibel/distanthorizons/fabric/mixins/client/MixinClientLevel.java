@@ -26,6 +26,11 @@ import com.seibel.distanthorizons.core.api.internal.SharedApi;
 import net.minecraft.client.multiplayer.ClientLevel;
 #if MC_VER >= MC_1_18_2
 #endif
+#if MC_VER >= MC_1_20_1
+import com.seibel.distanthorizons.common.wrappers.chunk.ClientChunkChangeTracker;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
+#endif
 import net.minecraft.world.level.chunk.LevelChunk;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -58,6 +63,14 @@ public class MixinClientLevel
 			);
 		}
 	}
+	#endif
+	
+	
+	
+	#if MC_VER >= MC_1_20_1
+	@Inject(method = "setServerVerifiedBlockState", at = @At("HEAD"))
+	private void onServerChangedBlock(BlockPos blockPos, BlockState state, int flags, CallbackInfo ci)
+	{ ClientChunkChangeTracker.INSTANCE.onServerChangedBlock((ClientLevel) (Object) this, blockPos, state); }
 	#endif
 	
 }

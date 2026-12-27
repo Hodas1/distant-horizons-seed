@@ -243,6 +243,12 @@ public class SeedWorldProvider implements ISeedWorldProvider
 		#endif
 	}
 	
+	/** null if the server didn't provide its seed */
+	@Nullable
+	private volatile Long serverSeed = null;
+	@Override
+	public void setServerSeed(long seed) { this.serverSeed = seed; }
+	
 	private List<Long> readConfig() throws IOException
 	{
 		Path configPath = Minecraft.getInstance().gameDirectory.toPath().resolve("config").resolve(CONFIG_FILE_NAME);
@@ -254,6 +260,11 @@ public class SeedWorldProvider implements ISeedWorldProvider
 		
 		
 		ArrayList<Long> seeds = new ArrayList<>();
+		Long serverSeed = this.serverSeed;
+		if (serverSeed != null)
+		{
+			seeds.add(serverSeed);
+		}
 		for (String line : Files.readAllLines(configPath, StandardCharsets.UTF_8))
 		{
 			line = line.trim();
@@ -404,7 +415,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 	@Override
 	public boolean canGenerateFully() { return #if (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0) true #else false #endif; }
 	
-	#if !(MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0))
+	#if !(MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0)
 	@Override
 	@NotNull
 	public IServerLevelWrapper getOrCreateServerLevel(@NotNull IClientLevelWrapper clientLevelWrapper)

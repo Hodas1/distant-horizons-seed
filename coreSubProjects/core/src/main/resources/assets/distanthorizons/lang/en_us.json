@@ -108,6 +108,10 @@
     "Distant Structures",
   "distanthorizons.config.client.seedTerrain.farStructures.@tooltip":
     "Shows simplified villages, temples, outposts, etc. past the detailed distance.",
+  "distanthorizons.config.client.seedTerrain.shareTerrain":
+    "Share Terrain With Other Players",
+  "distanthorizons.config.client.seedTerrain.shareTerrain.@tooltip":
+    "Only used if the server has the \"Distant Horizons Share\" plugin.\n\nShows the terrain other players explored or generated, and lets them see yours.\nPlayers that are close to each other also split up what has to be generated.",
   "distanthorizons.config.client.seedTerrain.minFps":
     "Stop Generating Below (FPS)",
   "distanthorizons.config.client.seedTerrain.minFps.@tooltip":

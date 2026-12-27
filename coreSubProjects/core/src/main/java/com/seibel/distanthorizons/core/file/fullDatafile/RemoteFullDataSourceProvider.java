@@ -41,6 +41,7 @@ import com.seibel.distanthorizons.core.util.LodUtil;
 import com.seibel.distanthorizons.core.util.WorldGenUtil;
 import com.seibel.distanthorizons.core.enums.EDhDirection;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrain;
+import com.seibel.distanthorizons.core.multiplayer.shared.SharedTerrainLevel;
 import com.seibel.distanthorizons.core.util.objects.pooling.PhantomArrayList.PhantomArrayListCheckout;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftClientWrapper;
 import it.unimi.dsi.fastutil.bytes.ByteArrayList;
@@ -74,6 +75,11 @@ public class RemoteFullDataSourceProvider extends GeneratedFullDataSourceProvide
 	@Nullable
 	private volatile SeedTerrain seedTerrain = null;
 	public void setSeedTerrain(@Nullable SeedTerrain seedTerrain) { this.seedTerrain = seedTerrain; }
+	
+	/** null if the server doesn't share terrain between players */
+	@Nullable
+	private volatile SharedTerrainLevel sharedTerrain = null;
+	public void setSharedTerrain(@Nullable SharedTerrainLevel sharedTerrain) { this.sharedTerrain = sharedTerrain; }
 	
 	private final Set<Long> visitedPositions = Collections.newSetFromMap(CacheBuilder.newBuilder()
 			.expireAfterWrite(20, TimeUnit.MINUTES)
@@ -190,7 +196,14 @@ public class RemoteFullDataSourceProvider extends GeneratedFullDataSourceProvide
 					return false;
 				}
 			}
-			return super.isRetrievalAllowed(pos);
+			if (!super.isRetrievalAllowed(pos))
+			{
+				return false;
+			}
+			
+			// another player may already have it
+			SharedTerrainLevel sharedTerrain = this.sharedTerrain;
+			return sharedTerrain == null || sharedTerrain.mayGenerate(pos);
 		}
 		
 		return ((RemoteWorldRetrievalQueue) queue).isRetrievalAllowed(pos);

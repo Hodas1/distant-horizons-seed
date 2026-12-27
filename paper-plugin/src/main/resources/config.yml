@@ -1,0 +1,23 @@
+# Distant Horizons Share
+#
+# The server doesn't generate anything. It only stores the distant terrain players
+# explored or generated on their own computers, and sends it to the other players.
+
+# Kilobytes per second
+max-download-per-player: 512
+max-download-total: 4096
+max-upload-per-player: 256
+
+# New areas aren't stored anymore if the database is larger than this.
+max-storage-megabytes: 2048
+
+# With the seed every player's computer can calculate the whole horizon by itself and
+# help generating the area around the players. Without it only players who added the
+# seed on their own computer can do that, everyone else sees what was already shared.
+#
+# WARNING: players are able to read the seed if this is on, which also allows them
+# to find structures and ores with other tools. Only use it if you trust your players.
+share-seed: false
+
+# Worlds that are never shared, for example: [ 'minecraft:the_end' ]
+excluded-worlds: []

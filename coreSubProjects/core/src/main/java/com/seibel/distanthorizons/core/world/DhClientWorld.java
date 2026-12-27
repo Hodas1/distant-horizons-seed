@@ -37,6 +37,7 @@ import com.seibel.distanthorizons.core.wrapperInterfaces.worldGeneration.ISeedWo
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.sql.dto.FullDataSourceV2DTO;
 import com.seibel.distanthorizons.coreapi.DependencyInjection.ApiEventInjector;
+import com.seibel.distanthorizons.core.multiplayer.shared.SharedTerrainClient;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.*;
@@ -65,6 +66,8 @@ public class DhClientWorld extends AbstractDhWorld implements IDhClientWorld
 	private final Timer clientTickTimer = TimerUtil.CreateTimer("ClientTickTimer");
 	
 	public final ClientPluginChannelApi pluginChannelApi = new ClientPluginChannelApi();
+	/** only does something if the server has the plugin for it */
+	public final SharedTerrainClient sharedTerrain = new SharedTerrainClient();
 	private static final long FIRST_LEVEL_LOAD_DELAY_IN_MS = 1_000;
 	/** Delay loading the first level to give the server some time to respond with level to actually load */
 	private long allowLoadingLevelsAfter = 0;
@@ -93,6 +96,7 @@ public class DhClientWorld extends AbstractDhWorld implements IDhClientWorld
 			public void run()
 			{
 				DhClientWorld.this.clientLevelByDhId.values().forEach(DhClientLevel::clientTick);
+				DhClientWorld.this.sharedTerrain.tick();
 			}
 		}, 0, IDhClientWorld.TICK_RATE_IN_MS);
 	}
@@ -138,6 +142,12 @@ public class DhClientWorld extends AbstractDhWorld implements IDhClientWorld
 				return null;
 			}
 			
+			// may provide the seed
+			if (!this.sharedTerrain.isReadyForLevels())
+			{
+				return null;
+			}
+			
 			ISeedWorldProvider seedWorldProvider = SingletonInjector.INSTANCE.get(ISeedWorldProvider.class);
 			if (seedWorldProvider != null && !seedWorldProvider.isSeedCheckDone(clientLevelWrapper))
 			{
@@ -145,6 +155,7 @@ public class DhClientWorld extends AbstractDhWorld implements IDhClientWorld
 			}
 			
 			DhClientLevel level = new DhClientLevel(this.saveStructure, clientLevelWrapper, this.networkState);
+			level.startSharingTerrain(this.sharedTerrain);
 			this.clientLevelWrapperSetByDhId.computeIfAbsent(clientLevelWrapper.getDhIdentifier(), (dhId) -> Collections.synchronizedSet(new HashSet<>())).add(clientLevelWrapper);
 			
 			ApiEventInjector.INSTANCE.fireAllEvents(DhApiLevelLoadEvent.class, new DhApiLevelLoadEvent.EventParam(clientLevelWrapper));
@@ -302,6 +313,7 @@ public class DhClientWorld extends AbstractDhWorld implements IDhClientWorld
 		this.clientLevelWrapperSetByDhId.clear();
 		this.levelInitRequestedClientLevels.clear();
 		this.clientTickTimer.cancel();
+		this.sharedTerrain.close();
 		
 		ISeedWorldProvider seedWorldProvider = SingletonInjector.INSTANCE.get(ISeedWorldProvider.class);
 		if (seedWorldProvider != null)

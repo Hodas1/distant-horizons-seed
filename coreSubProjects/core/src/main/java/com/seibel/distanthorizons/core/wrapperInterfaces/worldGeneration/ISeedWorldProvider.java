@@ -39,7 +39,13 @@ public interface ISeedWorldProvider extends IBindable
 	 */
 	default boolean isSeedCheckDone(@NotNull IClientLevelWrapper clientLevelWrapper) { return true; }
 	
-	/** @return true if the user configured a seed and that seed matches the one used by the given level */
+	/** 
+	 * Servers can provide their own seed, it's used until {@link ISeedWorldProvider#closeAll()} is called. <br>
+	 * Has to be called before the levels are loaded.
+	 */
+	default void setServerSeed(long seed) { }
+	
+	/** @return true if the user configured a seed (or the server provided it) and that seed matches the one used by the given level */
 	boolean hasSeedFor(@NotNull IClientLevelWrapper clientLevelWrapper);
 	
 	/** @return false if the distant terrain can only be calculated, {@link ISeedWorldProvider#getOrCreateServerLevel} isn't supported then */

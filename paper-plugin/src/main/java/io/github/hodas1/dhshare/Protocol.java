@@ -1,0 +1,76 @@
+package io.github.hodas1.dhshare;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+
+/**
+ * Has to match <code>SharedTerrainProtocol</code> in the mod. <br>
+ * Every message starts with a byte for its type. Positions are in sections, one section is 64x64 blocks.
+ */
+final class Protocol
+{
+	static final String CHANNEL = "dhseed:share";
+	static final short VERSION = 1;
+	
+	/** one region is 32x32 sections */
+	static final int REGION_WIDTH = 32;
+	/** the client can't send more than 32767 bytes at once */
+	static final int MAX_PART_BYTES = 30_000;
+	static final int MAX_SECTION_BYTES = 600_000;
+	static final int MAX_PARTS = (MAX_SECTION_BYTES / MAX_PART_BYTES) + 1;
+	static final int MAX_POSITIONS = 64;
+	
+	// from the client
+	static final byte HELLO = 1;
+	static final byte GET_INDEX = 2;
+	static final byte GET_SECTIONS = 3;
+	static final byte PUT_PART = 4;
+	static final byte CLAIM = 5;
+	
+	// from the server
+	static final byte WELCOME = 1;
+	static final byte INDEX = 2;
+	static final byte SECTION_PART = 3;
+	static final byte PUT_RESULT = 4;
+	static final byte CHANGED = 5;
+	static final byte CLAIM_RESULT = 6;
+	
+	static final byte STORED = 0;
+	/** somebody else changed the section, it has to be downloaded and merged first */
+	static final byte CONFLICT = 1;
+	static final byte REFUSED = 2;
+	
+	static final byte FLAG_UPLOAD_ALLOWED = 1;
+	static final byte FLAG_HAS_SEED = 2;
+	
+	
+	
+	private Protocol() { }
+	
+	
+	
+	static DataInputStream read(byte[] message) { return new DataInputStream(new ByteArrayInputStream(message)); }
+	
+	interface Writer
+	{
+		void write(DataOutputStream out) throws IOException;
+	}
+	static byte[] write(byte type, Writer writer)
+	{
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream(256);
+		try (DataOutputStream out = new DataOutputStream(bytes))
+		{
+			out.writeByte(type);
+			writer.write(out);
+		}
+		catch (IOException e)
+		{
+			throw new IllegalStateException(e); // can't happen in memory
+		}
+		return bytes.toByteArray();
+	}
+	
+}

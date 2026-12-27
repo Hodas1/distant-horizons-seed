@@ -285,6 +285,16 @@ public class ClientApi
 	//============//
 	//region networking
 	
+	/** Only sent by servers that have the plugin for sharing terrain. */
+	public void sharedTerrainMessageReceived(byte[] message)
+	{
+		IDhClientWorld clientWorld = SharedApi.tryGetDhClientWorld();
+		if (clientWorld instanceof DhClientWorld)
+		{
+			((DhClientWorld) clientWorld).sharedTerrain.onMessage(message);
+		}
+	}
+	
 	/**
 	 * Forwards a decoded message into the registered handlers.
 	 *

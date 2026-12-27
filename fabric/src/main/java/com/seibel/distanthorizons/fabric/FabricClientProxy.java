@@ -50,6 +50,9 @@ import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
 
+#if MC_VER >= MC_1_20_1
+import com.seibel.distanthorizons.common.wrappers.chunk.ClientChunkChangeTracker;
+#endif
 #if MC_VER >= MC_1_20_6
 import com.seibel.distanthorizons.common.CommonPacketPayload;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
@@ -138,6 +141,24 @@ public class FabricClientProxy implements AbstractModInitializer.IEventProxy
 			}
 		});
 		
+		#if MC_VER >= MC_1_20_1
+		// everything this player didn't change
+		ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) ->
+		{
+			if (MC.clientConnectedToDedicatedServer())
+			{
+				ClientChunkChangeTracker.INSTANCE.onChunkUnload(level, chunk);
+			}
+		});
+		ClientTickEvents.END_CLIENT_TICK.register(client ->
+		{
+			if (MC.clientConnectedToDedicatedServer())
+			{
+				ClientChunkChangeTracker.INSTANCE.tick(client.level);
+			}
+		});
+		#endif
+		
 		// (kinda) block break event
 		// Since fabric doesn't have a client-side break-block API event, this is the next best thing
 		AttackBlockCallback.EVENT.register((player, level, interactionHand, blockPos, direction) ->
@@ -145,6 +166,11 @@ public class FabricClientProxy implements AbstractModInitializer.IEventProxy
 			// if we have access to the server, use the chunk save event instead 
 			if (MC.clientConnectedToDedicatedServer())
 			{
+				#if MC_VER >= MC_1_20_1
+				// the block isn't broken yet
+				ClientChunkChangeTracker.INSTANCE.onBlockChanged((ClientLevel) level, blockPos);
+				#endif
+				
 				IClientLevelWrapper wrappedLevel = ClientLevelWrapper.getWrapper((ClientLevel) level);
 				
 				if (!SharedApi.isChunkAtBlockPosAlreadyUpdating(wrappedLevel, blockPos.getX(), blockPos.getZ()))
@@ -185,6 +211,11 @@ public class FabricClientProxy implements AbstractModInitializer.IEventProxy
 				if (hitResult.getType() == HitResult.Type.BLOCK
 						&& !hitResult.isInside())
 				{
+					#if MC_VER >= MC_1_20_1
+					// the block isn't placed yet
+					ClientChunkChangeTracker.INSTANCE.onBlockChanged((ClientLevel) level, hitResult.getBlockPos().relative(hitResult.getDirection()));
+					#endif
+					
 					IClientLevelWrapper wrappedLevel = ClientLevelWrapper.getWrapper((ClientLevel) level);
 					
 					if (!SharedApi.isChunkAtBlockPosAlreadyUpdating(wrappedLevel, hitResult.getBlockPos().getX(), hitResult.getBlockPos().getZ()))
@@ -343,6 +374,10 @@ public class FabricClientProxy implements AbstractModInitializer.IEventProxy
 		// networking event //
 		//==================//
 		//region
+		
+		#if MC_VER >= MC_1_20_6
+		FabricSharedTerrainPacketSender.register();
+		#endif
 		
 		#if MC_VER < MC_1_20_6
 		ClientPlayNetworking.registerGlobalReceiver(AbstractPluginPacketSender.WRAPPER_PACKET_RESOURCE, (client, handler, buffer, packetSender) ->
