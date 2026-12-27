@@ -431,7 +431,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 		if (this.ghostServer != null
 			&& this.ghostServer.getSeed() != seed)
 		{
-			this.closeAll();
+			this.closeGhostServer();
 		}
 		if (this.ghostServer == null)
 		{
@@ -549,6 +549,13 @@ public class SeedWorldProvider implements ISeedWorldProvider
 	
 	@Override
 	public synchronized void closeAll()
+	{
+		// the next server may use another seed
+		this.serverSeed = null;
+		this.closeGhostServer();
+	}
+	
+	private synchronized void closeGhostServer()
 	{
 		#if (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0)
 		if (this.ghostServer != null)

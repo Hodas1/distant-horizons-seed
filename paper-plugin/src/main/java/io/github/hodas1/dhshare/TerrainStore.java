@@ -234,7 +234,9 @@ final class TerrainStore implements AutoCloseable
 		{
 			return new PutResult(Protocol.CONFLICT, currentRevision);
 		}
-		if (currentRevision == 0 && this.totalBytes + data.length > maxTotalBytes)
+		// known areas can still change if the limit is reached, but not without any limit
+		long newTotalBytes = this.totalBytes - currentBytes + data.length;
+		if (data.length > currentBytes && newTotalBytes > (currentRevision == 0 ? maxTotalBytes : maxTotalBytes + maxTotalBytes / 4))
 		{
 			return new PutResult(Protocol.REFUSED, 0);
 		}
@@ -251,7 +253,7 @@ final class TerrainStore implements AutoCloseable
 		this.save.executeUpdate();
 		
 		this.lastRevision = revision;
-		this.totalBytes += data.length - currentBytes;
+		this.totalBytes = newTotalBytes;
 		if (currentRevision == 0)
 		{
 			this.sectionCount++;

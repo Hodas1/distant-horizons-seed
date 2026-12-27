@@ -45,6 +45,10 @@ public final class SharePlugin extends JavaPlugin implements Listener, PluginMes
 {
 	/** read ahead at most this much per player */
 	private static final int REFILL_BELOW_BYTES = 128 * 1024;
+	/** the mod never gets close to this, further answers are dropped */
+	private static final int MAX_OUTGOING_BYTES = 8 * 1024 * 1024;
+	/** small messages also need some work, for example searching the database */
+	private static final int REQUEST_COST_BYTES = 2 * 1024;
 	private static final long CLAIM_TIME_IN_MS = TimeUnit.SECONDS.toMillis(90);
 	private static final int MAX_CLAIMS_PER_PLAYER = 64;
 	
@@ -218,7 +222,13 @@ public final class SharePlugin extends JavaPlugin implements Listener, PluginMes
 			{
 				return;
 			}
-			session = new PlayerSession(playerId, this.uploadBytesPerSecond * 4.0);
+			// saying hello again doesn't reset the limit
+			double uploadBudget = (session != null ? session.uploadBudget : this.getMaxUploadBudget()) - REQUEST_COST_BYTES;
+			if (uploadBudget < 0)
+			{
+				return;
+			}
+			session = new PlayerSession(playerId, uploadBudget);
 			this.sessions.put(playerId, session);
 			
 			boolean uploadAllowed = player.hasPermission("distanthorizonsshare.upload");
@@ -233,11 +243,12 @@ public final class SharePlugin extends JavaPlugin implements Listener, PluginMes
 		}
 		
 		// the mod respects the limit, so this only happens if somebody tries to flood the server
-		session.uploadBudget -= message.length;
-		if (session.uploadBudget < 0)
+		int cost = message.length + (message[0] == Protocol.PUT_PART ? 0 : REQUEST_COST_BYTES);
+		if (session.uploadBudget < cost)
 		{
 			return;
 		}
+		session.uploadBudget -= cost;
 		if (message[0] == Protocol.PUT_PART && !player.hasPermission("distanthorizonsshare.upload"))
 		{
 			return;
@@ -297,7 +308,7 @@ public final class SharePlugin extends JavaPlugin implements Listener, PluginMes
 	{
 		String world = in.readUTF();
 		int count = readCount(in);
-		for (int i = 0; i < count; i++)
+		for (int i = 0; i < count && session.outgoingBytes.get() < MAX_OUTGOING_BYTES; i++)
 		{
 			int regionX = in.readInt();
 			int regionZ = in.readInt();
@@ -443,7 +454,7 @@ public final class SharePlugin extends JavaPlugin implements Listener, PluginMes
 			});
 			for (PlayerSession other : this.sessions.values())
 			{
-				if (other != session)
+				if (other != session && other.outgoingBytes.get() < MAX_OUTGOING_BYTES)
 				{
 					other.send(changed);
 				}
@@ -518,6 +529,8 @@ public final class SharePlugin extends JavaPlugin implements Listener, PluginMes
 		}));
 	}
 	
+	/** always enough for a whole message, no matter how low the limit is */
+	private double getMaxUploadBudget() { return Math.max(this.uploadBytesPerSecond * 4.0, Protocol.MAX_PART_BYTES * 2); }
 	private static int readCount(DataInputStream in) throws IOException { return Math.min(in.readUnsignedByte(), Protocol.MAX_POSITIONS); }
 	/** the world border is at 30 million blocks */
 	private static boolean isInWorld(long sectionPos) { return Math.abs(sectionPos) <= 30_000_000 / 64 + Protocol.REGION_WIDTH; }
@@ -534,7 +547,7 @@ public final class SharePlugin extends JavaPlugin implements Listener, PluginMes
 		this.totalDownloadBudget = Math.min(this.totalDownloadBudget + this.totalDownloadBytesPerTick, Math.max(this.totalDownloadBytesPerTick * 4, Protocol.MAX_PART_BYTES * 2));
 		for (PlayerSession session : this.sessions.values())
 		{
-			session.uploadBudget = Math.min(session.uploadBudget + this.uploadBytesPerSecond * 1.5 / 20, this.uploadBytesPerSecond * 4.0);
+			session.uploadBudget = Math.min(session.uploadBudget + this.uploadBytesPerSecond * 1.5 / 20, this.getMaxUploadBudget());
 			session.downloadBudget = Math.min(session.downloadBudget + this.downloadBytesPerTick, Math.max(this.downloadBytesPerTick * 4, Protocol.MAX_PART_BYTES * 2));
 			if (session.outgoing.isEmpty() && !session.hasRequests)
 			{

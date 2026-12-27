@@ -1,6 +1,6 @@
 # Distant Horizons – Seed Edition (unofficial)
 
-An unofficial, modified build of [Distant Horizons](https://gitlab.com/distant-horizons-team/distant-horizons) that shows terrain you haven't explored yet on multiplayer servers, by generating it on your own computer from the world seed.
+An unofficial, modified build of [Distant Horizons](https://gitlab.com/distant-horizons-team/distant-horizons) that shows terrain you haven't explored yet on multiplayer servers, by calculating it on your own computer from the world seed.
 
 > **Made with AI.** All changes in this repository compared to the original mod were written by AI (Claude, using Claude Code), based on requests from the repository owner.
 > The original Distant Horizons mod was made by James Seibel and the Distant Horizons team, not by AI as part of this project.
@@ -9,20 +9,49 @@ This project isn't affiliated with or supported by the Distant Horizons team. Pl
 
 ## What's different
 
-- **Seed terrain on multiplayer.** The server doesn't need any mod. Real chunks always replace generated ones.
-- **Closest and visible terrain first.** A quick rough layer is generated first, then the area around you gets full detail, starting with forests.
-- **Villages and trees.** Full detail nearby, simplified buildings farther away. Simplified distant trees are optional and off by default.
+- **Seed terrain on multiplayer.** The server doesn't need any mod. Real chunks always replace calculated ones.
+- **The whole horizon after a few seconds.** Terrain past the closest area isn't generated chunk by chunk and isn't stored. A solver calculates only its height and climate directly from the seed, thousands of times faster than generating the chunks.
+- **Forests, snow, villages, temples and outposts** in the distance, simplified. Closer than 32 chunks (adjustable) everything has its real shape.
+- **Fast rendering.** Distant terrain is drawn from a few shared buffers, and terrain hidden behind mountains is skipped.
 - **No holes while moving.** Distant terrain stays visible until the real chunks have loaded.
-- **Soft, rounded terrain edge** that fades into the sky where the generated terrain ends.
+- **Soft, rounded terrain edge** that fades into the sky.
 - **FPS limits.** Generation pauses below 70 FPS while moving, 40 while standing still and 30 while zoomed in. All three can be changed.
-- **Zoom key** (hold <kbd>C</kbd> by default) with adjustable strength. The zoomed area is generated in more detail.
-- **Up to 1000 chunks and more.** 1000 chunks were tested, this costs a noticeable amount of FPS.
+- **Zoom key** (hold <kbd>C</kbd> by default) with adjustable strength. The zoomed area gets more detail first.
+- **Shared terrain (optional).** With a small server plugin, players see what others explored, built, or generated. See [below](#server-plugin).
+
+### Measurements
+
+Measured with Minecraft 26.3, a render distance of 1000 chunks and an i5-10400F with a GTX 1660 Super, standing still for about a minute after joining with an empty Distant Horizons folder:
+
+| | First release | This version |
+|---|---|---|
+| Terrain visible up to | about 2,000–2,900 blocks | 16,000 blocks, complete after about 15 s |
+| CPU use (limited to 60 FPS) | 49% | 21% |
+| Disk space | 20 MB | 7 MB |
+
+At 4096 chunks the horizon is 65,536 blocks away, it was complete after about 20 seconds and ran at about 355 FPS (without a limit, and with the detailed distance set to 0). Farther terrain would be about one pixel high.
+
+These are single runs on one computer, yours will be different.
+
+### Known limits
+
+- Calculated terrain isn't exact. Compared with really generated terrain, 76% of the heights were identical and 93% differed by at most 2 blocks. Caves, overhangs and small details are missing.
+- The Nether and the End are only calculated on Minecraft 26.3 and newer.
+- Shaders (Iris) weren't tested with the new renderer.
 
 ## Requirements
 
-- Minecraft Java Edition **26.3** with Fabric Loader and Fabric API
+Minecraft Java Edition with Fabric Loader and Fabric API. Use the jar that matches your version:
 
-Only this version and loader were built and tested. The source still contains the original code for other versions and loaders, but the new features are only written for Minecraft 26.3 on Fabric.
+| Minecraft | Tested with |
+|---|---|
+| 26.4, 26.4.1 | 26.4.1 |
+| 26.3 | 26.3 |
+| 26.2 | 26.2 |
+| 1.21.11 | 1.21.11 |
+| 1.21, 1.21.1 | 1.21.1 |
+
+The source still contains the original code for other versions and loaders, but the new features weren't tested there.
 
 ## Installation
 
@@ -32,7 +61,7 @@ Only this version and loader were built and tested. The source still contains th
 4. Join a server once. This creates `config/DistantHorizons-seeds.txt`.
 5. Write the server's world seed in that file, one seed per line, and join again.
 
-Servers send a hash of their seed to every client. Terrain is only generated if it matches a seed in the file, so a wrong seed never shows wrong terrain.
+A seed is only used if it matches the server, so a wrong seed doesn't show wrong terrain. Up to Minecraft 26.3 servers send a hash of their seed that is compared. Newer servers don't, so the first chunks you receive are compared with the terrain of each seed instead.
 
 Seed terrain isn't used if the server has Distant Horizons itself, and it can't match servers with custom world generation.
 
@@ -44,17 +73,46 @@ Everything is in **Options → Distant Horizons → Seed Terrain & Zoom**. The z
 
 To see farther than 256 chunks, also raise **LOD Chunk Render Distance Radius** in the main Distant Horizons menu.
 
+If you used the first release, your old settings are kept. Set the detailed distance to 32 and the number of tasks to 1 to get the CPU use from the table.
+
+## Server plugin
+
+**Distant Horizons Share** is an optional plugin for Paper servers. The server doesn't generate anything, it only stores what the players' computers explored or generated and sends it to everyone who has this mod.
+
+- Players who don't have the seed also see the shared terrain.
+- Players that are close to each other split up the work, so nothing is generated twice.
+- Buildings become visible from far away for everyone, including changes made while others are far away.
+
+It was tested with Paper 26.4.1, 26.3, 1.21.11 and 1.21.1, with up to two players at the same time.
+
+1. Put `DistantHorizonsShare.jar` in the server's `plugins` folder and restart the server.
+2. Optionally change `plugins/DistantHorizonsShare/config.yml`: bandwidth and storage limits, worlds that aren't shared, and whether the server provides its seed.
+
+`/dhshare` shows how much is stored. Players can turn sharing off with **Share terrain** in the mod's settings, and the permissions `distanthorizonsshare.download` and `distanthorizonsshare.upload` control who takes part.
+
+Before you install it:
+
+- **Everyone with the mod can see bases** that any other player with the mod has been close to, and modified clients could notice where new terrain is being explored right now. Exclude worlds where that isn't wanted.
+- **`share-seed` lets players read the world seed**, which can be used to find ores and structures. It's off by default. If it's on, players see the whole horizon without having to configure anything.
+- The server can't check whether uploaded terrain is real. A player with a modified client could upload wrong terrain, so only allow uploads for players you trust.
+
 ## Building
 
-Needs a Java Development Kit (JDK) 25 or newer.
+Needs a Java Development Kit (JDK) 25 or newer. Replace the version with `26.4.0`, `26.2.0`, `1.21.11` or `1.21.1` for the others.
 
 ```
 ./gradlew -PmcVer=26.3.0 :fabric:assemble
+./gradlew -p paper-plugin build
 ```
 
-The jar will be in `fabric/build/libs`.
+The jars will be in `fabric/build/libs` and `paper-plugin/build/libs`.
 
-The first commit is the unmodified Distant Horizons source (3.4.2-dev), the second one contains all changes. The original readme is in [Readme-original.md](Readme-original.md).
+The original readme is in [Readme-original.md](Readme-original.md).
+
+## Ideas this builds on
+
+- Matthew Keeter, [Massively Parallel Rendering of Complex Closed-Form Implicit Surfaces](https://www.mattkeeter.com/research/mpr/keeter_mpr20.pdf): skipping parts of a formula that can't affect an area
+- Brandon Lloyd and Parris Egbert, [Horizon Occlusion Culling for Real-time Rendering of Hierarchical Terrains](https://scholarsarchive.byu.edu/facpub/1070)
 
 ## License
 

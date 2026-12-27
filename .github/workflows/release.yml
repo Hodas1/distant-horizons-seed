@@ -11,24 +11,35 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "25"
-      - name: Build for Fabric 26.3
-        run: ./gradlew -PmcVer=26.3.0 :fabric:assemble --console=plain
+      - name: Build the mod for every Minecraft version
+        run: |
+          mkdir release
+          for version in 26.4.0 26.3.0 26.2.0 1.21.11 1.21.1; do
+            ./gradlew -PmcVer=$version :fabric:assemble --console=plain
+            cp "fabric/build/libs/DistantHorizons-fabric-3.4.2-seed-${version%.0}.jar" release/
+          done
+      - name: Build the server plugin
+        run: |
+          ./gradlew -p paper-plugin build --console=plain
+          cp paper-plugin/build/libs/DistantHorizonsShare-*.jar release/
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'NOTES'
-          Unofficial modified build of Distant Horizons for **Minecraft 26.3 on Fabric**, needs Fabric API.
+          Unofficial modified build of Distant Horizons for Fabric, needs Fabric API. Download the jar for your Minecraft version: **26.4** (also 26.4.1), **26.3**, **26.2**, **1.21.11** or **1.21.1**.
 
-          See the [readme](https://github.com/${{ github.repository }}#installation) for how to install and use it.
+          `DistantHorizonsShare` is an optional plugin for Paper servers, it doesn't belong in the `mods` folder.
+
+          See the [readme](https://github.com/${{ github.repository }}#installation) for how to install and use both.
 
           The modifications were made with AI (Claude). The original mod is by James Seibel and the Distant Horizons team, licensed under the GNU LGPL v3. Please don't report problems with this build to them.
           NOTES
-          gh release create "$GITHUB_REF_NAME" fabric/build/libs/DistantHorizons-fabric-3.4.2-seed-26.3.jar --title "Distant Horizons 3.4.2 Seed Edition for Minecraft 26.3" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" release/*.jar --title "Distant Horizons 3.4.2 Seed Edition ${GITHUB_REF_NAME#v3.4.2-seed-}" --notes-file notes.md
