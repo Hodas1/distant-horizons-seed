@@ -18,6 +18,7 @@ This project isn't affiliated with or supported by the Distant Horizons team. Pl
 - **The Nether from the seed.** Its floors, ceilings, lava lakes and biomes are calculated like the Overworld. Before, a flat placeholder was generated and stored up to the maximum distance.
 - **Dark caves.** Where a cave continues past the loaded chunks you see darkness instead of the terrain outside.
 - **Everything stays saved.** Explored and generated terrain was always kept. Now the calculated horizon and the structures found in it are too, in a file of at most 64 MB per dimension, so they don't have to be calculated again the next time you join. Renaming a server in your server list doesn't lose its terrain anymore, as long as its address stays the same.
+- **Correct badlands on Minecraft 26.3 and newer.** The pillars in eroded badlands were made of stone in earlier versions. Terrain that was already saved this way is found once and generated again. If you share terrain, all players should update.
 - **Soft, rounded terrain edge** that fades into the sky.
 - **FPS limits.** Generation pauses below 70 FPS while moving, 40 while standing still and 30 while zoomed in. All three can be changed.
 - **Zoom key** (hold <kbd>C</kbd> by default) with adjustable strength. The zoomed area gets more detail first.
