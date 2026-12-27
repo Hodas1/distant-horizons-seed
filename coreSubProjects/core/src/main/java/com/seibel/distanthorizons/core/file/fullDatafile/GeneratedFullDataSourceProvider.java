@@ -25,9 +25,11 @@ import com.seibel.distanthorizons.core.api.internal.chunkUpdating.WorldChunkUpda
 import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.dataObjects.fullData.sources.FullDataSourceV2;
 import com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataSourceProviderV2;
+import com.seibel.distanthorizons.core.file.fullDatafile.V2.StonePillarUpdate;
 import com.seibel.distanthorizons.core.util.delayedSaveCache.DelayedDataSourceSaveCache;
 import com.seibel.distanthorizons.core.file.structure.ISaveStructure;
 import com.seibel.distanthorizons.core.generation.queues.IFullDataSourceRetrievalQueue;
+import com.seibel.distanthorizons.core.generation.queues.WorldGenerationQueue;
 import com.seibel.distanthorizons.core.generation.tasks.DataSourceRetrievalResult;
 import com.seibel.distanthorizons.core.generation.tasks.ERetrievalResultState;
 import com.seibel.distanthorizons.core.level.IDhLevel;
@@ -51,6 +53,7 @@ import java.io.IOException;
 import java.sql.SQLException;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
@@ -75,6 +78,8 @@ public class GeneratedFullDataSourceProvider extends FullDataSourceProviderV2 im
 	protected final DelayedDataSourceSaveCache delayedFullDataSourceSaveCache = new DelayedDataSourceSaveCache(this::onDataSourceSaveAsync, 10_000);
 	
 	private final ConcurrentHashMap<Long, CompletableFuture<DataSourceRetrievalResult>> queuedRetrievalFutureByPos = new ConcurrentHashMap<>();
+	
+	private final AtomicBoolean stonePillarUpdateStarted = new AtomicBoolean(false);
 	
 	
 	
@@ -216,6 +221,13 @@ public class GeneratedFullDataSourceProvider extends FullDataSourceProviderV2 im
 		boolean oldQueueExists = this.worldGenQueueRef.compareAndSet(null, newWorldGenQueue);
 		LodUtil.assertTrue(oldQueueExists, "previous world gen queue is still here!");
 		LOGGER.info("Set world gen queue for level [" + this.levelId + "].");
+		
+		// only terrain that was generated on this computer needs to be updated
+		if (newWorldGenQueue instanceof WorldGenerationQueue
+			&& !this.stonePillarUpdateStarted.getAndSet(true))
+		{
+			StonePillarUpdate.startIfNeeded(this.repo, this.dataUpdater);
+		}
 	}
 	
 	@Override

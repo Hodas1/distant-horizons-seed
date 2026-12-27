@@ -20,6 +20,7 @@
 package com.seibel.distanthorizons.core.sql.repo;
 
 import com.seibel.distanthorizons.api.enums.config.EDhApiDataCompressionMode;
+import com.seibel.distanthorizons.api.enums.worldGeneration.EDhApiWorldGenerationStep;
 import com.seibel.distanthorizons.core.dataObjects.fullData.sources.FullDataSourceV2;
 import com.seibel.distanthorizons.core.enums.EDhDirection;
 import com.seibel.distanthorizons.core.generation.tasks.DataSourceRetrievalTask;
@@ -27,16 +28,20 @@ import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import com.seibel.distanthorizons.core.util.objects.pooling.PhantomArrayList.PhantomArrayListCheckout;
 import com.seibel.distanthorizons.core.pos.DhSectionPos;
+import com.seibel.distanthorizons.core.sql.DatabaseUpdater;
 import com.seibel.distanthorizons.core.sql.DbConnectionClosedException;
 import com.seibel.distanthorizons.core.sql.dto.FullDataSourceV2DTO;
 import com.seibel.distanthorizons.core.util.BoolUtil;
 import com.seibel.distanthorizons.core.util.ListUtil;
+import com.seibel.distanthorizons.core.util.WorldGenUtil;
 import com.seibel.distanthorizons.core.util.objects.dataStreams.DhDataInputStream;
+import com.seibel.distanthorizons.core.util.objects.dataStreams.DhDataOutputStream;
 import it.unimi.dsi.fastutil.bytes.ByteArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -700,6 +705,190 @@ public class FullDataSourceV2Repo extends AbstractDhRepo<Long, FullDataSourceV2D
 		}
 	}
 	
+	
+	/** Some updates need to look into the compressed data, which isn't possible with the {@link DatabaseUpdater} scripts. */
+	public boolean codeUpdateWasApplied(String updateName)
+	{
+		Map<String, Object> result = this.queryDictionaryFirst("SELECT EXISTS(SELECT 1 FROM "+DatabaseUpdater.SCHEMA_TABLE_NAME+" WHERE ScriptName='"+updateName+"') as 'existingCount';");
+		// nothing can be updated if the database was closed
+		return result == null || (int) result.get("existingCount") != 0;
+	}
+	public void setCodeUpdateApplied(String updateName)
+	{ this.queryDictionaryFirst("INSERT OR IGNORE INTO "+DatabaseUpdater.SCHEMA_TABLE_NAME+" (ScriptName) VALUES('"+updateName+"');"); }
+	
+	
+	private final String getBiomeAndStepSql =
+			"SELECT Mapping, ColumnGenerationStep, CompressionMode \n" +
+			"FROM "+this.getTableName()+" \n" +
+			"WHERE DetailLevel = ? AND PosX = ? AND PosZ = ?";
+	private final String setRegenerateWithStepSql =
+			"UPDATE "+this.getTableName()+" \n" +
+			"SET ColumnGenerationStep = ?, Regenerate = 1 \n" +
+			"WHERE DetailLevel = ? AND PosX = ? AND PosZ = ?";
+	/** 
+	 * If the biome is present all generated columns are handled as if they were rough terrain,
+	 * so they'll be replaced the next time this position is generated. <br>
+	 * Columns from real chunks aren't changed.
+	 * 
+	 * @return true if anything has to be generated again 
+	 */
+	public boolean regenerateColumnsIfBiomePresent(long pos, String biomeName)
+	{
+		int detailLevel = DhSectionPos.getDetailLevel(pos) - DhSectionPos.SECTION_MINIMUM_DETAIL_LEVEL;
+		ByteArrayList newCompressedSteps;
+		
+		try (PreparedStatement statement = this.createPreparedStatement(this.getBiomeAndStepSql))
+		{
+			if (statement == null)
+			{
+				return false;
+			}
+			
+			statement.setInt(1, detailLevel);
+			statement.setInt(2, DhSectionPos.getX(pos));
+			statement.setInt(3, DhSectionPos.getZ(pos));
+			
+			try (ResultSet result = this.query(statement))
+			{
+				if (result == null || !result.next())
+				{
+					return false;
+				}
+				
+				EDhApiDataCompressionMode compressionMode = EDhApiDataCompressionMode.getFromValue(result.getByte("CompressionMode"));
+				if (!contains(decompress(result.getBinaryStream("Mapping"), compressionMode), biomeName.getBytes(StandardCharsets.UTF_8)))
+				{
+					return false;
+				}
+				
+				
+				ByteArrayList steps = decompress(result.getBinaryStream("ColumnGenerationStep"), compressionMode);
+				boolean generatedColumnPresent = false;
+				for (int i = 0; i < steps.size(); i++)
+				{
+					if (steps.getByte(i) == EDhApiWorldGenerationStep.FEATURES.value)
+					{
+						steps.set(i, WorldGenUtil.SEED_ROUGH_STEP.value);
+						generatedColumnPresent = true;
+					}
+				}
+				if (!generatedColumnPresent)
+				{
+					return false;
+				}
+				
+				newCompressedSteps = new ByteArrayList();
+				try (DhDataOutputStream compressedOut = DhDataOutputStream.create(compressionMode, newCompressedSteps))
+				{
+					for (int i = 0; i < steps.size(); i++)
+					{
+						compressedOut.writeByte(steps.getByte(i));
+					}
+				}
+			}
+		}
+		catch (IOException e)
+		{
+			// corrupted data is handled when it's loaded
+			LOGGER.warn("Unable to read the biomes at pos: ["+DhSectionPos.toString(pos)+"], error: ["+e.getMessage()+"].", e);
+			return false;
+		}
+		catch (SQLException e)
+		{
+			if (DbConnectionClosedException.isClosedException(e))
+			{
+				return false;
+			}
+			throw new RuntimeException(e);
+		}
+		
+		
+		try (PreparedStatement statement = this.createPreparedStatement(this.setRegenerateWithStepSql))
+		{
+			if (statement == null)
+			{
+				return false;
+			}
+			
+			statement.setBinaryStream(1, new ByteArrayInputStream(newCompressedSteps.elements()), newCompressedSteps.size());
+			statement.setInt(2, detailLevel);
+			statement.setInt(3, DhSectionPos.getX(pos));
+			statement.setInt(4, DhSectionPos.getZ(pos));
+			
+			try (ResultSet result = this.query(statement))
+			{
+				return true;
+			}
+		}
+		catch (SQLException e)
+		{
+			if (DbConnectionClosedException.isClosedException(e))
+			{
+				return false;
+			}
+			throw new RuntimeException(e);
+		}
+	}
+	private static ByteArrayList decompress(@Nullable InputStream inputStream, EDhApiDataCompressionMode compressionMode) throws IOException
+	{
+		try (PhantomArrayListCheckout checkout = FullDataSourceV2DTO.ARRAY_LIST_POOL.checkoutByteArrays(1);
+			DhDataInputStream compressedIn = DhDataInputStream.create(putAllBytes(inputStream, null), compressionMode, checkout))
+		{
+			return putAllBytes(compressedIn, null);
+		}
+	}
+	private static boolean contains(ByteArrayList byteList, byte[] searchedBytes)
+	{
+		byte[] bytes = byteList.elements();
+		for (int start = 0; start <= byteList.size() - searchedBytes.length; start++)
+		{
+			int i = 0;
+			while (i < searchedBytes.length && bytes[start + i] == searchedBytes[i])
+			{
+				i++;
+			}
+			if (i == searchedBytes.length)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+	
+	
+	private final String getPositionsAtDetailLevelSql =
+			"SELECT PosX, PosZ \n" +
+			"FROM "+this.getTableName()+" \n" +
+			"WHERE DetailLevel = ?";
+	public LongArrayList getPositionsAtDetailLevel(byte sectionDetailLevel)
+	{
+		LongArrayList list = new LongArrayList();
+		try (PreparedStatement statement = this.createPreparedStatement(this.getPositionsAtDetailLevelSql))
+		{
+			if (statement == null)
+			{
+				return list;
+			}
+			
+			statement.setInt(1, sectionDetailLevel - DhSectionPos.SECTION_MINIMUM_DETAIL_LEVEL);
+			try (ResultSet result = this.query(statement))
+			{
+				while (result != null && result.next())
+				{
+					list.add(DhSectionPos.encode(sectionDetailLevel, result.getInt("PosX"), result.getInt("PosZ")));
+				}
+			}
+			return list;
+		}
+		catch (SQLException e)
+		{
+			if (DbConnectionClosedException.isClosedException(e))
+			{
+				return list;
+			}
+			throw new RuntimeException(e);
+		}
+	}
 	
 	//endregion
 	

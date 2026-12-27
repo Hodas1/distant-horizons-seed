@@ -90,8 +90,14 @@ public final class StepTerrain extends AbstractWorldGenStep
 				}
 			}
 			
+			// Minecraft only updates the heightmaps used by the terrain generation
+			// while a chunk is still marked as unfinished. 
+			// Without them the pillars in eroded badlands would stay stone, 
+			// since the terracotta is only applied up to the (outdated) height.
+			chunkWrapper.trySetStatus(ChunkStatus.BIOMES);
+			
 			#if MC_VER <= MC_26_3_0
-			this.dhChunkGen.globalParams.generator.buildTerrain(
+			this.dhChunkGen.confirmFutureWasRunSynchronously(this.dhChunkGen.globalParams.generator.buildTerrain(
 				chunk, 
 				Blender.of(worldGenRegion),
 				this.dhChunkGen.globalParams.randomState,
@@ -101,17 +107,19 @@ public final class StepTerrain extends AbstractWorldGenStep
 				worldGenRegion.getBiomeManager(),
 				worldGenRegion,
 				possibleBiomes
-			);
+			));
 			#else
-			this.dhChunkGen.globalParams.generator.buildTerrain(
+			this.dhChunkGen.confirmFutureWasRunSynchronously(this.dhChunkGen.globalParams.generator.buildTerrain(
 				chunk,
 				Blender.of(worldGenRegion),
 				this.dhChunkGen.globalParams.randomState,
 				tParams.structFeatManager.forWorldGenRegion(worldGenRegion),
 				worldGenRegion,
 				possibleBiomes
-			);
+			));
 			#endif
+			
+			chunkWrapper.trySetStatus(STATUS);
 		}
 	}
 	
