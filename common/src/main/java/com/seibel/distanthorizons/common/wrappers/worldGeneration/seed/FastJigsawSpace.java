@@ -17,9 +17,9 @@
 
 package com.seibel.distanthorizons.common.wrappers.worldGeneration.seed;
 
-#if MC_VER < MC_26_3_0
+#if !(MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0))
 
-/** only supported on MC 26.3 and newer */
+/** only supported on MC 1.21.1, 1.21.11, 26.2, and newer */
 public class FastJigsawSpace { }
 
 #else

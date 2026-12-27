@@ -2,7 +2,7 @@ package com.seibel.distanthorizons.fabric.mixins.server;
 
 import org.spongepowered.asm.mixin.Mixin;
 
-#if MC_VER < MC_26_3_0
+#if !(MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0))
 import net.minecraft.server.MinecraftServer;
 
 /** only needed for generating terrain from a seed */

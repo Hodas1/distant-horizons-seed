@@ -415,7 +415,7 @@ public final class DhChunkGenerator implements IChunkGenerator
 		// create empty chunks for world gen //
 		//===================================//
 		
-		#if MC_VER >= MC_26_3_0
+		#if (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0)
 		// structures that start next to this area can reach into it
 		com.seibel.distanthorizons.common.wrappers.worldGeneration.seed.SeedStructures seedStructures
 			= (genEvent.targetGenerationStep.value >= EDhApiWorldGenerationStep.FEATURES.value)
@@ -439,7 +439,7 @@ public final class DhChunkGenerator implements IChunkGenerator
 				ChunkWrapper chunkWrapper = this.chunkFileReader.CreateProtoChunkWrapper(this.globalParams.mcServerLevel, chunkPos);
 				chunkWrappersByDhPos.put(dhChunkPos, chunkWrapper);
 				
-				#if MC_VER >= MC_26_3_0
+				#if (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0)
 				if (seedStructures != null)
 				{
 					seedStructures.addStructureStarts(chunkWrapper.getChunk());

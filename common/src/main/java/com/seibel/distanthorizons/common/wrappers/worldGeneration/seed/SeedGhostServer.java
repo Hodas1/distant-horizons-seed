@@ -17,14 +17,18 @@
 
 package com.seibel.distanthorizons.common.wrappers.worldGeneration.seed;
 
-#if MC_VER < MC_26_3_0
+#if !(MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0))
 
-/** only supported on MC 26.3 and newer */
+/** only supported on MC 1.21.1, 1.21.11, 26.2, and newer */
 public class SeedGhostServer { }
 
 #else
 
+#if MC_VER >= MC_26_3_0
 import com.mojang.authlib.services.ServicesKeySet;
+#else
+import com.mojang.authlib.yggdrasil.ServicesKeySet;
+#endif
 import com.mojang.serialization.Lifecycle;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
@@ -45,19 +49,36 @@ import net.minecraft.server.ReloadableServerResources;
 import net.minecraft.server.Services;
 import net.minecraft.server.WorldStem;
 import net.minecraft.server.level.ServerLevel;
+#if MC_VER <= MC_1_21_1
+import com.mojang.authlib.GameProfile;
+import net.minecraft.server.level.progress.LoggerChunkProgressListener;
+#else
 import net.minecraft.server.level.progress.LoggingLevelLoadListener;
 import net.minecraft.server.notifications.EmptyNotificationService;
+import net.minecraft.server.permissions.LevelBasedPermissionSet;
+import net.minecraft.server.permissions.PermissionSet;
+import net.minecraft.server.players.NameAndId;
+#endif
+#if MC_VER > MC_1_21_11
 import net.minecraft.server.notifications.NotificationManager;
+import net.minecraft.world.level.levelgen.WorldGenSettings;
+import net.minecraft.world.level.storage.LevelDataAndDimensions;
+#else
+import net.minecraft.world.Difficulty;
+#endif
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.server.packs.repository.ServerPacksSource;
 import net.minecraft.server.packs.resources.CloseableResourceManager;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
-import net.minecraft.server.permissions.LevelBasedPermissionSet;
-import net.minecraft.server.permissions.PermissionSet;
-import net.minecraft.server.players.NameAndId;
 import net.minecraft.server.players.PlayerList;
+#if MC_VER <= MC_1_21_1
+import net.minecraft.Util;
+import net.minecraft.world.level.GameRules;
+#else
 import net.minecraft.util.Util;
+import net.minecraft.world.level.gamerules.GameRules;
+#endif
 import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.util.debugchart.LocalSampleLogger;
 import net.minecraft.util.debugchart.SampleLogger;
@@ -68,11 +89,9 @@ import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.WorldDimensions;
-import net.minecraft.world.level.levelgen.WorldGenSettings;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.level.storage.DerivedLevelData;
-import net.minecraft.world.level.storage.LevelDataAndDimensions;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.PrimaryLevelData;
 import net.minecraft.world.level.storage.ServerLevelData;
@@ -104,6 +123,8 @@ import java.util.stream.Stream;
 public class SeedGhostServer extends MinecraftServer
 {
 	private static final DhLogger LOGGER = new DhLoggerBuilder().build();
+	
+	private static final RegistryLayer WORLD_LAYER = RegistryLayer.#if MC_VER >= MC_26_3_0 WORLD #else WORLDGEN #endif;
 	
 	private static final String TEMP_FOLDER_NAME = "DistantHorizonsSeedWorld";
 	
@@ -141,36 +162,63 @@ public class SeedGhostServer extends MinecraftServer
 			// world generation registries (biomes, noise, features, structures, etc.)
 			// the static registries (blocks, items, etc.) already have the tags sent by the real server
 			LayeredRegistryAccess<RegistryLayer> registries = RegistryLayer.createRegistryAccess();
-			List<HolderLookup.RegistryLookup<?>> staticLookups = lookups(registries.getAccessForLoading(RegistryLayer.WORLD));
+			#if MC_VER <= MC_1_21_1
+			RegistryAccess.Frozen worldRegistries = RegistryDataLoader.load(resourceManager, registries.getAccessForLoading(WORLD_LAYER), getWorldRegistries());
+			RegistryAccess lookupProvider = worldRegistries;
+			#else
+			List<HolderLookup.RegistryLookup<?>> staticLookups = lookups(registries.getAccessForLoading(WORLD_LAYER));
+			#if MC_VER <= MC_1_21_11
+			RegistryAccess.Frozen worldRegistries = RegistryDataLoader.load(resourceManager, staticLookups, getWorldRegistries());
+			#else
 			RegistryAccess.Frozen worldRegistries = RegistryDataLoader.load(
 				resourceManager, staticLookups, getWorldRegistries(),
 				// run on this thread so the game isn't slowed down
 				Runnable::run).join();
+			#endif
 			
 			ArrayList<HolderLookup.RegistryLookup<?>> allLookups = new ArrayList<>(staticLookups);
 			allLookups.addAll(lookups(worldRegistries));
 			HolderLookup.Provider lookupProvider = HolderLookup.Provider.create(allLookups.stream());
+			#endif
 			
 			
 			// default overworld, nether, and end
 			WorldDimensions dimensions = WorldPresets.createNormalWorldDimensions(lookupProvider);
 			WorldDimensions.Complete completeDimensions = dimensions.bake(new MappedRegistry<LevelStem>(Registries.LEVEL_STEM, Lifecycle.stable()).freeze());
-			registries = registries.replaceFrom(RegistryLayer.WORLD, worldRegistries, completeDimensions.dimensionsRegistryAccess(), createEmptyReloadableRegistries());
+			registries = registries.replaceFrom(WORLD_LAYER, worldRegistries, completeDimensions.dimensionsRegistryAccess(), createEmptyReloadableRegistries());
 			
+			WorldOptions worldOptions = new WorldOptions(seed, /*structures*/ true, /*bonus chest*/ false);
+			#if MC_VER <= MC_1_21_11
+			LevelSettings levelSettings = new LevelSettings(
+				"DH seed world", GameType.SPECTATOR, /*hardcore*/ false, Difficulty.PEACEFUL,
+				/*allowCommands*/ false, new GameRules(#if MC_VER > MC_1_21_1 WorldDataConfiguration.DEFAULT.enabledFeatures() #endif), WorldDataConfiguration.DEFAULT);
+			PrimaryLevelData worldData = new PrimaryLevelData(levelSettings, worldOptions, completeDimensions.specialWorldProperty(), completeDimensions.lifecycle());
+			#else
 			LevelSettings levelSettings = new LevelSettings(
 				"DH seed world", GameType.SPECTATOR, LevelSettings.DifficultySettings.DEFAULT,
 				/*allowCommands*/ false, WorldDataConfiguration.DEFAULT);
 			PrimaryLevelData levelData = new PrimaryLevelData(levelSettings, completeDimensions.specialWorldProperty(), completeDimensions.lifecycle());
-			WorldGenSettings worldGenSettings = new WorldGenSettings(new WorldOptions(seed, /*structures*/ true, /*bonus chest*/ false), dimensions);
+			LevelDataAndDimensions.WorldDataAndGenSettings worldData = new LevelDataAndDimensions.WorldDataAndGenSettings(levelData, new WorldGenSettings(worldOptions, dimensions));
+			#endif
 			
 			
+			#if MC_VER <= MC_1_21_1
+			ReloadableServerResources emptyResources = new ReloadableServerResources(
+				registries.compositeAccess(), WorldDataConfiguration.DEFAULT.enabledFeatures(), 
+				Commands.CommandSelection.DEDICATED, /*function permission level*/ 4);
+			#elif MC_VER <= MC_26_2_0
+			ReloadableServerResources emptyResources = new ReloadableServerResources(
+				registries, registries.compositeAccess(),
+				WorldDataConfiguration.DEFAULT.enabledFeatures(), Commands.CommandSelection.DEDICATED,
+				Collections.emptyList(), LevelBasedPermissionSet.ALL #if MC_VER > MC_1_21_11 , Collections.emptyList() #endif);
+			#else
 			ReloadableServerResources emptyResources = new ReloadableServerResources(
 				new ReloadableServerRegistries.LoadResult(registries, registries.compositeAccess()),
 				WorldDataConfiguration.DEFAULT.enabledFeatures(), Commands.CommandSelection.DEDICATED,
 				Collections.emptyList(), LevelBasedPermissionSet.ALL, Collections.emptyList());
+			#endif
 			
-			WorldStem worldStem = new WorldStem(resourceManager, emptyResources, registries,
-				new LevelDataAndDimensions.WorldDataAndGenSettings(levelData, worldGenSettings));
+			WorldStem worldStem = new WorldStem(resourceManager, emptyResources, registries, worldData);
 			
 			SeedGhostServer server = new SeedGhostServer(storageAccess, packRepository, worldStem, seed, tempFolder);
 			LOGGER.info("Created the hidden seed world in ["+(System.currentTimeMillis() - startMs)+"] ms.");
@@ -191,27 +239,35 @@ public class SeedGhostServer extends MinecraftServer
 		try
 		{
 			return (List<RegistryDataLoader.RegistryData<?>>) Class.forName("net.fabricmc.fabric.api.event.registry.DynamicRegistries")
-				.getMethod("getWorldRegistries")
+				.getMethod(#if MC_VER >= MC_26_3_0 "getWorldRegistries" #else "getDynamicRegistries" #endif)
 				.invoke(null);
 		}
 		catch (ReflectiveOperationException | LinkageError e)
 		{
 			// Fabric API's registry module isn't installed
-			return RegistryDataLoader.WORLD_REGISTRIES;
+			return RegistryDataLoader.#if MC_VER >= MC_26_3_0 WORLD_REGISTRIES #else WORLDGEN_REGISTRIES #endif;
 		}
 	}
 	/** recipes, loot tables, etc. have to exist but aren't needed to generate terrain */
 	private static RegistryAccess.Frozen createEmptyReloadableRegistries()
 	{
 		ArrayList<Registry<?>> emptyRegistries = new ArrayList<>();
+		#if MC_VER >= MC_26_3_0
 		for (RegistryDataLoader.RegistryData<?> registryData : RegistryDataLoader.RELOADABLE_REGISTRIES)
 		{
 			emptyRegistries.add(new MappedRegistry<>(registryData.key(), Lifecycle.stable()).freeze());
 		}
+		#else
+		emptyRegistries.add(new MappedRegistry<>(Registries.LOOT_TABLE, Lifecycle.stable()).freeze());
+		emptyRegistries.add(new MappedRegistry<>(Registries.PREDICATE, Lifecycle.stable()).freeze());
+		emptyRegistries.add(new MappedRegistry<>(Registries.ITEM_MODIFIER, Lifecycle.stable()).freeze());
+		#endif
 		return new RegistryAccess.ImmutableRegistryAccess(emptyRegistries).freeze();
 	}
+	#if MC_VER > MC_1_21_1
 	private static List<HolderLookup.RegistryLookup<?>> lookups(RegistryAccess.Frozen registryAccess)
 	{ return registryAccess.listRegistries().collect(Collectors.toList()); }
+	#endif
 	
 	private SeedGhostServer(
 		LevelStorageSource.LevelStorageAccess storageAccess, PackRepository packRepository,
@@ -219,10 +275,16 @@ public class SeedGhostServer extends MinecraftServer
 	{
 		super(
 			Thread.currentThread(), storageAccess, packRepository, worldStem,
-			Optional.empty(), Proxy.NO_PROXY, DataFixers.getDataFixer(),
+			#if MC_VER > MC_1_21_11 Optional.empty(), #endif Proxy.NO_PROXY, DataFixers.getDataFixer(),
 			// never used, nobody can join
-			new Services(null, ServicesKeySet.EMPTY, null, null, null),
+			new Services(null, ServicesKeySet.EMPTY, null, null #if MC_VER > MC_1_21_1 , null #endif),
+			#if MC_VER <= MC_1_21_1
+			LoggerChunkProgressListener::createFromGameruleRadius
+			#elif MC_VER <= MC_1_21_11
+			LoggingLevelLoadListener.forDedicatedServer()
+			#else
 			LoggingLevelLoadListener.forDedicatedServer(), /*propagatesCrashes*/ false, new NotificationManager()
+			#endif
 			#if MC_VER > MC_26_3_0 , /*keyRotationPeriodInMs*/ 0L #endif);
 		
 		this.seed = seed;
@@ -230,7 +292,7 @@ public class SeedGhostServer extends MinecraftServer
 		this.resourceManager = worldStem.resourceManager();
 		
 		// needed by the server level's constructor to get the view distance
-		this.setPlayerList(new PlayerList(this, this.registries(), this.playerDataStorage, new EmptyNotificationService()) { });
+		this.setPlayerList(new PlayerList(this, this.registries(), this.playerDataStorage, #if MC_VER <= MC_1_21_1 /*max players*/ 0 #else new EmptyNotificationService() #endif) { });
 	}
 	
 	//endregion
@@ -262,10 +324,14 @@ public class SeedGhostServer extends MinecraftServer
 			return existingLevel;
 		}
 		
+		#if MC_VER <= MC_1_21_1
+		LevelStem levelStem = this.registryAccess().registryOrThrow(Registries.LEVEL_STEM).get(Registries.levelToLevelStem(dimension));
+		#else
 		LevelStem levelStem = this.registryAccess().lookupOrThrow(Registries.LEVEL_STEM).getValue(Registries.levelToLevelStem(dimension));
+		#endif
 		if (levelStem == null)
 		{
-			throw new IllegalArgumentException("Only vanilla dimensions can be generated from a seed, received: ["+dimension.identifier()+"].");
+			throw new IllegalArgumentException("Only vanilla dimensions can be generated from a seed, received: ["+dimension #if MC_VER <= MC_1_21_10 .location() #else .identifier() #endif +"].");
 		}
 		
 		ServerLevelData overworldData = this.getWorldData().overworldData();
@@ -273,9 +339,10 @@ public class SeedGhostServer extends MinecraftServer
 		
 		ServerLevel level = new ServerLevel(
 			this, Util.backgroundExecutor(), this.storageSource, levelData,
-			dimension, levelStem,
+			dimension, levelStem, #if MC_VER <= MC_1_21_1 LoggerChunkProgressListener.create(0), #endif
 			#if MC_VER <= MC_26_3_0 /*debug world*/ false, BiomeManager.obfuscateSeed(this.seed), #endif
-			Collections.emptyList(), /*tick time*/ false);
+			Collections.emptyList(), /*tick time*/ false
+			#if MC_VER <= MC_1_21_11 , /*random sequences*/ null #endif);
 		level.noSave = true;
 		this.levels.put(dimension, level);
 		return level;
@@ -389,10 +456,33 @@ public class SeedGhostServer extends MinecraftServer
 	@Override
 	protected boolean initServer() { throw new UnsupportedOperationException("The hidden seed world can't be started."); }
 	
+	#if MC_VER <= MC_1_21_1
+	@Override
+	public int getOperatorUserPermissionLevel() { return 4; }
+	@Override
+	public int getFunctionCompilationLevel() { return 4; }
+	@Override
+	public boolean isEpollEnabled() { return false; }
+	@Override
+	public boolean isCommandBlockEnabled() { return false; }
+	@Override
+	public boolean isSingleplayerOwner(GameProfile profile) { return false; }
+	#else
 	@Override
 	public LevelBasedPermissionSet operatorUserPermissions() { return LevelBasedPermissionSet.ALL; }
 	@Override
 	public PermissionSet getFunctionCompilationPermissions() { return LevelBasedPermissionSet.ALL; }
+	@Override
+	public boolean useNativeTransport() { return false; }
+	@Override
+	public boolean isSingleplayerOwner(NameAndId nameAndId) { return false; }
+	#endif
+	#if MC_VER > MC_1_21_11
+	@Override
+	public int getCommandSpamThresholdSeconds() { return 0; }
+	@Override
+	public int getChatSpamThresholdSeconds() { return 0; }
+	#endif
 	@Override
 	public int getMaxPlayers() { return 0; }
 	@Override
@@ -408,17 +498,9 @@ public class SeedGhostServer extends MinecraftServer
 	@Override
 	public int getRateLimitPacketsPerSecond() { return 0; }
 	@Override
-	public int getCommandSpamThresholdSeconds() { return 0; }
-	@Override
-	public int getChatSpamThresholdSeconds() { return 0; }
-	@Override
-	public boolean useNativeTransport() { return false; }
-	@Override
 	public boolean isPublished() { return false; }
 	@Override
 	public boolean shouldInformAdmins() { return false; }
-	@Override
-	public boolean isSingleplayerOwner(NameAndId nameAndId) { return false; }
 	
 	//endregion
 	

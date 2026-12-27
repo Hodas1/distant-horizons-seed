@@ -53,4 +53,7 @@ accessible method net/minecraft/client/gui/components/debug/DebugScreenEntries r
 accessible field net/minecraft/util/ThreadingDetector lock Ljava/util/concurrent/Semaphore;
 mutable field net/minecraft/util/ThreadingDetector lock Ljava/util/concurrent/Semaphore;
 
-
+# hidden world used to generate terrain from a seed when connected to a server
+accessible method net/minecraft/server/ReloadableServerResources <init> (Lnet/minecraft/core/LayeredRegistryAccess;Lnet/minecraft/core/HolderLookup$Provider;Lnet/minecraft/world/flag/FeatureFlagSet;Lnet/minecraft/commands/Commands$CommandSelection;Ljava/util/List;Lnet/minecraft/server/permissions/PermissionSet;)V
+accessible field net/minecraft/server/MinecraftServer levels Ljava/util/Map;
+extendable class net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator

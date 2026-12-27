@@ -17,9 +17,9 @@
 
 package com.seibel.distanthorizons.common.wrappers.worldGeneration.seed;
 
-#if MC_VER < MC_26_3_0
+#if !(MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0))
 
-/** only supported on MC 26.3 and newer */
+/** only supported on MC 1.21.1, 1.21.11, 26.2, and newer */
 public class SeedStructures { }
 
 #else
@@ -35,7 +35,11 @@ import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
+#if MC_VER <= MC_1_21_10
+import net.minecraft.resources.ResourceLocation;
+#else
 import net.minecraft.resources.Identifier;
+#endif
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
@@ -121,7 +125,7 @@ public class SeedStructures
 			
 			boolean shownFarAway = structureSet.value().structures().stream()
 				.anyMatch((entry) -> entry.structure().unwrapKey()
-					.map((key) -> BuildingStyle.get(key.identifier().getPath()) != null).orElse(false));
+					.map((key) -> BuildingStyle.get(key #if MC_VER <= MC_1_21_10 .location() #else .identifier() #endif .getPath()) != null).orElse(false));
 			if (shownFarAway)
 			{
 				farSets.add(structureSet);
@@ -145,8 +149,8 @@ public class SeedStructures
 	 */
 	public void addStructureStarts(ChunkAccess chunk)
 	{
-		int chunkX = chunk.getPos().x();
-		int chunkZ = chunk.getPos().z();
+		int chunkX = chunk.getPos().#if MC_VER <= MC_1_21_11 x #else x() #endif;
+		int chunkZ = chunk.getPos().#if MC_VER <= MC_1_21_11 z #else z() #endif;
 		long key = toKey(chunkX, chunkZ);
 		if (this.emptyChunks.containsKey(key)
 			|| !this.surfaceStructures.canStartInChunk(chunkX, chunkZ))
@@ -166,7 +170,12 @@ public class SeedStructures
 		StepStructureStart.STRUCTURE_PLACEMENT_LOCK.lock();
 		try
 		{
-			#if MC_VER <= MC_26_3_0
+			#if MC_VER <= MC_26_2_0
+			generator.createStructures(
+				this.level.registryAccess(), group.state,
+				this.level.structureManager(), chunk,
+				this.level.getServer().getStructureManager() #if MC_VER > MC_1_21_1 , this.level.dimension() #endif);
+			#elif MC_VER <= MC_26_3_0
 			generator.createStructures(
 				this.level.registryAccess(), group.state,
 				this.level.structureManager(), chunk,
@@ -263,7 +272,11 @@ public class SeedStructures
 		ArrayList<SeedBuilding> buildings = new ArrayList<>();
 		for (StructureStart start : chunk.getAllStarts().values())
 		{
+			#if MC_VER <= MC_1_21_1
+			ResourceLocation id = this.level.registryAccess().registryOrThrow(Registries.STRUCTURE).getKey(start.getStructure());
+			#else
 			Identifier id = this.level.registryAccess().lookupOrThrow(Registries.STRUCTURE).getKey(start.getStructure());
+			#endif
 			BuildingStyle style = (isValid(start) && id != null) ? BuildingStyle.get(id.getPath()) : null;
 			if (style == null)
 			{
@@ -380,7 +393,7 @@ public class SeedStructures
 		private StructureGroup(ChunkGeneratorStructureState levelState, ChunkGenerator generator, List<Holder<StructureSet>> structureSets)
 		{
 			this.state = ChunkGeneratorStructureState.createForFlat(
-				levelState.randomState(), levelState.getLevelSeed(), levelState.getDimensionOrigin(),
+				levelState.randomState(), levelState.getLevelSeed(), #if MC_VER >= MC_26_3_0 levelState.getDimensionOrigin(), #endif
 				generator.getBiomeSource(), structureSets.stream());
 			for (Holder<StructureSet> structureSet : structureSets)
 			{
@@ -404,7 +417,7 @@ public class SeedStructures
 					HashSet<String> allowedNames = new HashSet<>();
 					this.structureSets.get(i).structures().forEach((entry) -> 
 						entry.structure().value().biomes().forEach((biome) -> 
-							biome.unwrapKey().ifPresent((key) -> allowedNames.add(key.identifier().toString()))));
+							biome.unwrapKey().ifPresent((key) -> allowedNames.add(key #if MC_VER <= MC_1_21_10 .location() #else .identifier() #endif .toString()))));
 					for (int biome = 0; biome < biomeNames.length; biome++)
 					{
 						newAllowedBiomes[i][biome] = allowedNames.contains(biomeNames[biome]);
@@ -440,8 +453,8 @@ public class SeedStructures
 					for (int squareZ = Math.floorDiv(minChunkZ, spacing); squareZ <= Math.floorDiv(maxChunkZ, spacing); squareZ++)
 					{
 						ChunkPos chunkPos = placement.getPotentialStructureChunk(this.state.getLevelSeed(), squareX * spacing, squareZ * spacing);
-						int chunkX = chunkPos.x();
-						int chunkZ = chunkPos.z();
+						int chunkX = chunkPos.#if MC_VER <= MC_1_21_11 x #else x() #endif;
+						int chunkZ = chunkPos.#if MC_VER <= MC_1_21_11 z #else z() #endif;
 						if (chunkX >= minChunkX && chunkX <= maxChunkX
 							&& chunkZ >= minChunkZ && chunkZ <= maxChunkZ
 							&& placement.isStructureChunk(this.state, chunkX, chunkZ))

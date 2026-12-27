@@ -17,9 +17,9 @@
 
 package com.seibel.distanthorizons.common.wrappers.worldGeneration.seed;
 
-#if MC_VER < MC_26_3_0
+#if !(MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0))
 
-/** only supported on MC 26.3 and newer */
+/** only supported on MC 1.21.1, 1.21.11, 26.2, and newer */
 public class SeedForests { }
 
 #else
@@ -27,6 +27,7 @@ public class SeedForests { }
 import com.seibel.distanthorizons.core.pos.DhSectionPos;
 import net.minecraft.core.QuartPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.biome.Climate;
 #if MC_VER <= MC_26_3_0
 import net.minecraft.world.level.biome.BiomeResolver;
 #else
@@ -47,6 +48,9 @@ public class SeedForests implements LongPredicate
 	/** in each axis */
 	private static final int SAMPLE_COUNT = 2;
 	
+	#if MC_VER <= MC_26_2_0
+	private final Climate.Sampler climateSampler;
+	#endif
 	private final #if MC_VER <= MC_26_3_0 BiomeResolver #else NoiseBiomeResolver #endif biomeResolver;
 	private final ConcurrentHashMap<Long, Boolean> resultByPos = new ConcurrentHashMap<>();
 	
@@ -54,8 +58,13 @@ public class SeedForests implements LongPredicate
 	
 	public SeedForests(ServerLevel level)
 	{
+		#if MC_VER <= MC_26_2_0
+		this.climateSampler = level.getChunkSource().randomState().sampler();
+		this.biomeResolver = level.getChunkSource().getGenerator().getBiomeSource();
+		#else
 		this.biomeResolver = level.getChunkSource().getGenerator().getBiomeSource()
 			.createUncachedResolver(level.getChunkSource().randomState());
+		#endif
 	}
 	
 	
@@ -78,9 +87,10 @@ public class SeedForests implements LongPredicate
 				boolean isForest = this.biomeResolver.getNoiseBiome(
 						QuartPos.fromBlock(minX + (x * sampleWidth) + (sampleWidth / 2)),
 						QuartPos.fromBlock(SAMPLE_BLOCK_Y),
-						QuartPos.fromBlock(minZ + (z * sampleWidth) + (sampleWidth / 2)))
+						QuartPos.fromBlock(minZ + (z * sampleWidth) + (sampleWidth / 2))
+						#if MC_VER <= MC_26_2_0 , this.climateSampler #endif)
 					.unwrapKey()
-					.map((key) -> FOREST_BIOME_NAME.matcher(key.identifier().getPath()).find())
+					.map((key) -> FOREST_BIOME_NAME.matcher(key #if MC_VER <= MC_1_21_10 .location() #else .identifier() #endif.getPath()).find())
 					.orElse(false);
 				if (isForest)
 				{

@@ -167,6 +167,19 @@ public class DhLitWorldGenRegion extends WorldGenRegion
 	
 	
 	
+	#if (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0)
+	/** 
+	 * A hidden seed world never has any saved chunks. <br>
+	 * Looking for them would be slow, and would never finish if the world is closed at the same time. 
+	 */
+	@Override
+	public boolean isOldChunkAround(ChunkPos chunkPos, int radius)
+	{
+		return !(this.serverLevel.getServer() instanceof com.seibel.distanthorizons.common.wrappers.worldGeneration.seed.SeedGhostServer)
+			&& super.isOldChunkAround(chunkPos, radius);
+	}
+	#endif
+	
 	#if MC_VER >= MC_1_17_1
 	// Bypass BCLib mixin overrides.
 	@Override

@@ -97,7 +97,7 @@ public final class ChunkGenEvent
 		ExecutorService worldGeneratorThreadPool)
 	{
 		boolean loadChunksFromDisk = true;
-		#if MC_VER >= MC_26_3_0
+		#if (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0)
 		// a hidden seed world never has any saved chunks
 		loadChunksFromDisk = !(genEnvironment.globalParams.mcServerLevel.getServer() instanceof com.seibel.distanthorizons.common.wrappers.worldGeneration.seed.SeedGhostServer);
 		#endif
