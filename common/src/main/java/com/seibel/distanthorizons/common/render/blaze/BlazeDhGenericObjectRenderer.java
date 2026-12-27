@@ -250,7 +250,7 @@ public class BlazeDhGenericObjectRenderer implements IDhApiGenericRenderer
 				
 				.putMat4f(DhMat4f.createJomlMatrix(projectionMvmMatrix)) // uProjectionMvm
 				.putInt(boxGroup.getSkyLight()) // uSkyLight
-				.putInt(boxGroup.getBlockLight()) // uBlockLight
+				.putInt(RenderableBoxGroup.getShaderBlockLight(boxGroup, apiRenderEventParam.renderDefinition)) // uBlockLight
 				
 				.putFloat(shading.north)
 				.putFloat(shading.south)

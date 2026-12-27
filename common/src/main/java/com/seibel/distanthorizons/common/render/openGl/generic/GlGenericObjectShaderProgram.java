@@ -11,6 +11,7 @@ import com.seibel.distanthorizons.common.render.openGl.glObject.shader.GlShaderP
 import com.seibel.distanthorizons.common.render.openGl.glObject.vertexAttribute.GlAbstractVertexAttribute;
 import com.seibel.distanthorizons.common.render.openGl.glObject.vertexAttribute.GlVertexPointer;
 import com.seibel.distanthorizons.common.wrappers.misc.LightMapWrapper;
+import com.seibel.distanthorizons.core.render.renderer.RenderableBoxGroup;
 import com.seibel.distanthorizons.core.util.LodUtil;
 import com.seibel.distanthorizons.core.util.math.DhMat4f;
 import com.seibel.distanthorizons.core.util.math.DhVec3f;
@@ -161,7 +162,7 @@ public class GlGenericObjectShaderProgram extends GlShaderProgram implements IDh
 		
 		this.setUniform(this.lightMapUniform, LightMapWrapper.GL_DH_BOUND_INDEX);
 		this.setUniform(this.skyLightUniform, boxGroup.getSkyLight());
-		this.setUniform(this.blockLightUniform, boxGroup.getBlockLight());
+		this.setUniform(this.blockLightUniform, RenderableBoxGroup.getShaderBlockLight(boxGroup, renderParameters.renderDefinition));
 		
 		
 		this.setUniform(this.northShadingUniform, shading.north);
@@ -184,7 +185,7 @@ public class GlGenericObjectShaderProgram extends GlShaderProgram implements IDh
 		
 		this.setUniform(this.lightMapUniform, LightMapWrapper.GL_DH_BOUND_INDEX);
 		this.setUniform(this.skyLightUniform, boxGroup.getSkyLight());
-		this.setUniform(this.blockLightUniform, boxGroup.getBlockLight());
+		this.setUniform(this.blockLightUniform, RenderableBoxGroup.getShaderBlockLight(boxGroup, renderParameters.renderDefinition));
 		
 		
 		this.setUniform(this.northShadingUniform, shading.north);

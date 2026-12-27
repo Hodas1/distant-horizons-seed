@@ -214,6 +214,15 @@ public class Config
 					+ "")
 				.build();
 			
+			public static ConfigEntry<Boolean> hideTerrainInCaves = new ConfigEntry.Builder<Boolean>()
+				.set(true)
+				.comment(""
+					+ "Shows darkness where a cave continues past the real chunks, \n"
+					+ "otherwise you would see the distant surface from below. \n"
+					+ "Doesn't change what you see through a cave's entrance. \n"
+					+ "")
+				.build();
+			
 			public static ConfigEntry<Integer> approachToleranceInBlocks = new ConfigEntry.Builder<Integer>()
 				.setMinDefaultMax(0, 16, 128)
 				.comment(""

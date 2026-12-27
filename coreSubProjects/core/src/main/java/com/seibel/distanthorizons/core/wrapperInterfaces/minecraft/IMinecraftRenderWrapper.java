@@ -122,6 +122,23 @@ public interface IMinecraftRenderWrapper extends IBindable
 	 */
 	default double getDistanceToClosestUnloadedChunk(double blockX, double blockZ, int chunkRadius) { return Double.MAX_VALUE; }
 	
+	/** Only call this on the render thread. */
+	default boolean isChunkLoaded(int chunkX, int chunkZ) { return true; }
+	
+	int UNKNOWN_SKY_LIGHT = -1;
+	/** 
+	 * Only call this on the render thread.
+	 * @return the same during the day and night, {@link #UNKNOWN_SKY_LIGHT} if this Minecraft version isn't supported 
+	 */
+	default int getSkyLight(int blockX, int blockY, int blockZ) { return UNKNOWN_SKY_LIGHT; }
+	
+	/** 
+	 * Only call this on the render thread.
+	 * @return the lowest position that can be reached by sunlight from directly above, 
+	 *          this is the ground below trees and up to 15 blocks below the surface of water.
+	 */
+	default int getSunlitHeight(int blockX, int blockZ) { return Integer.MIN_VALUE; }
+	
 	
 	
 }

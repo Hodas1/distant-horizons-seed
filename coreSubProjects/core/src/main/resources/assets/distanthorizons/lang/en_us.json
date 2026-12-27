@@ -136,6 +136,10 @@
     "Keep Terrain Until Chunks Load",
   "distanthorizons.config.client.seedTerrain.keepTerrainUntilChunksLoad.@tooltip":
     "Keeps showing the distant terrain around you\nuntil the real chunks have loaded.",
+  "distanthorizons.config.client.seedTerrain.hideTerrainInCaves":
+    "Darkness In Caves",
+  "distanthorizons.config.client.seedTerrain.hideTerrainInCaves.@tooltip":
+    "Shows darkness where a cave continues past the real chunks,\notherwise you would see the distant surface from below.\nDoesn't change what you see through a cave's entrance.",
   "distanthorizons.config.client.seedTerrain.approachToleranceInBlocks":
     "Approach Tolerance (Blocks)",
   "distanthorizons.config.client.seedTerrain.approachToleranceInBlocks.@tooltip":

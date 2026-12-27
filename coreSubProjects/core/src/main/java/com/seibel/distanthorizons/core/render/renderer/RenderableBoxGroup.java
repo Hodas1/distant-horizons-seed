@@ -1,6 +1,8 @@
 package com.seibel.distanthorizons.core.render.renderer;
 
 import com.seibel.distanthorizons.api.interfaces.render.IDhApiRenderableBoxGroup;
+import com.seibel.distanthorizons.api.enums.config.EDhApiDepthDirection;
+import com.seibel.distanthorizons.api.enums.config.EDhApiDepthRange;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.AbstractDhApiRenderDefinition;
 import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam;
 import com.seibel.distanthorizons.api.objects.math.DhApiVec3d;
@@ -59,6 +61,8 @@ public class RenderableBoxGroup
 	
 	public boolean active = true;
 	public boolean ssaoEnabled = true;
+	/** if true these boxes are visible through all LODs, no matter how far away they are */
+	public boolean alwaysInFront = false;
 	private boolean vertexDataDirty = false;
 	
 	public byte skyLight = LodUtil.MAX_MC_LIGHT;
@@ -127,6 +131,24 @@ public class RenderableBoxGroup
 	}
 	@Override
 	public int getBlockLight() { return this.blockLight; }
+	/** 
+	 * The same as {@link this#getBlockLight()} unless the boxes are {@link this#alwaysInFront}. <br>
+	 * In that case a negative number tells the vertex shader which depth is the closest.
+	 */
+	public static int getShaderBlockLight(IDhApiRenderableBoxGroup boxGroup, AbstractDhApiRenderDefinition renderDefinition)
+	{
+		if (!(boxGroup instanceof RenderableBoxGroup) 
+			|| !((RenderableBoxGroup) boxGroup).alwaysInFront)
+		{
+			return boxGroup.getBlockLight();
+		}
+		
+		if (renderDefinition.getDepthDirection() != EDhApiDepthDirection.FORWARD_Z)
+		{
+			return -1;
+		}
+		return (renderDefinition.getDepthRange() == EDhApiDepthRange.ZERO_TO_POS_ONE) ? -3 : -2;
+	}
 	
 	@Override
 	public void setPreRenderFunc(Consumer<DhApiRenderParam> func) { this.beforeRenderFunc = func; }

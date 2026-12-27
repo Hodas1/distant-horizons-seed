@@ -544,6 +544,40 @@ public class MinecraftRenderWrapper implements IMinecraftRenderWrapper
 	}
 	#endif
 	
+	#if MC_VER >= MC_1_20_1
+	@Override
+	public boolean isChunkLoaded(int chunkX, int chunkZ) { return MC.level != null && MC.level.getChunkSource().hasChunk(chunkX, chunkZ); }
+	
+	@Override
+	public int getSkyLight(int blockX, int blockY, int blockZ)
+	{
+		return (MC.level != null) 
+			? MC.level.getBrightness(net.minecraft.world.level.LightLayer.SKY, new net.minecraft.core.BlockPos(blockX, blockY, blockZ))
+			: UNKNOWN_SKY_LIGHT;
+	}
+	
+	@Override
+	public int getSunlitHeight(int blockX, int blockZ)
+	{
+		net.minecraft.client.multiplayer.ClientLevel level = MC.level;
+		if (level == null)
+		{
+			return Integer.MIN_VALUE;
+		}
+		
+		// the light only has to be checked inside trees, water, etc. since the ground is always dark
+		int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, blockX, blockZ);
+		int minY = y - 64;
+		net.minecraft.core.BlockPos.MutableBlockPos pos = new net.minecraft.core.BlockPos.MutableBlockPos();
+		while (y > minY
+			&& level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos.set(blockX, y - 1, blockZ)) > 0)
+		{
+			y--;
+		}
+		return y;
+	}
+	#endif
+	
 	/** Measured in degrees */
 	@Override
 	public double getFovSetting()

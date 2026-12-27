@@ -29,6 +29,7 @@ import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos2D;
 import com.seibel.distanthorizons.core.render.PlayerMotion;
 import com.seibel.distanthorizons.core.render.QuadTree.LodQuadTree;
 import com.seibel.distanthorizons.core.render.RenderBufferHandler;
+import com.seibel.distanthorizons.core.render.renderer.CaveShadowRenderHandler;
 import com.seibel.distanthorizons.core.render.renderer.GenericRenderHandler;
 import com.seibel.distanthorizons.core.util.LodUtil;
 import com.seibel.distanthorizons.core.util.math.DhVec3d;
@@ -79,6 +80,7 @@ public class ClientLevelModule implements Closeable, IDataSourceUpdateListenerFu
 		this.fullDataSourceProvider.addDataSourceUpdateListener(this);
 		
 		this.genericRendererRegister = new GenericRenderHandler();
+		new CaveShadowRenderHandler(this.genericRendererRegister);
 	}
 	
 	
