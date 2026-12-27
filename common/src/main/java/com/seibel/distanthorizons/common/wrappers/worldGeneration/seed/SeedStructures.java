@@ -166,11 +166,18 @@ public class SeedStructures
 		StepStructureStart.STRUCTURE_PLACEMENT_LOCK.lock();
 		try
 		{
+			#if MC_VER <= MC_26_3_0
 			generator.createStructures(
 				this.level.registryAccess(), group.state,
 				this.level.structureManager(), chunk,
 				this.level.getServer().getStructureTemplateManager(), this.level.dimension());
-			return chunk.getAllStarts().values().stream().anyMatch(StructureStart::isValid);
+			#else
+			generator.createStructures(
+				this.level.registryAccess(), group.state,
+				this.level.structureManager(), chunk,
+				this.level.getServer().getStructureTemplateManager(), this.level.dimension()).join();
+			#endif
+			return chunk.getAllStarts().values().stream().anyMatch(SeedStructures::isValid);
 		}
 		catch (Exception e)
 		{
@@ -185,6 +192,16 @@ public class SeedStructures
 		{
 			StepStructureStart.STRUCTURE_PLACEMENT_LOCK.unlock();
 		}
+	}
+	
+	private static boolean isValid(StructureStart start)
+	{
+		#if MC_VER <= MC_26_3_0
+		return start.isValid();
+		#else
+		// there are no invalid ones
+		return start != null;
+		#endif
 	}
 	
 	private static long toKey(int chunkX, int chunkZ) { return (((long) chunkX) << 32) | (chunkZ & 0xFFFFFFFFL); }
@@ -241,21 +258,13 @@ public class SeedStructures
 		
 		
 		ChunkAccess chunk = ChunkFileReader.CreateProtoChunk(this.level, new ChunkPos(chunkX, chunkZ));
-		FastJigsawSpace.start();
-		try
-		{
-			this.createStructures(chunk, this.farStructures, this.getFastGenerator(surface));
-		}
-		finally
-		{
-			FastJigsawSpace.stop();
-		}
+		this.createStructures(chunk, this.farStructures, this.getFastGenerator(surface));
 		
 		ArrayList<SeedBuilding> buildings = new ArrayList<>();
 		for (StructureStart start : chunk.getAllStarts().values())
 		{
 			Identifier id = this.level.registryAccess().lookupOrThrow(Registries.STRUCTURE).getKey(start.getStructure());
-			BuildingStyle style = (start.isValid() && id != null) ? BuildingStyle.get(id.getPath()) : null;
+			BuildingStyle style = (isValid(start) && id != null) ? BuildingStyle.get(id.getPath()) : null;
 			if (style == null)
 			{
 				continue;
@@ -329,7 +338,7 @@ public class SeedStructures
 	 * The game searches the ground from top to bottom, 
 	 * using the exact height would only move a few buildings by a block. 
 	 */
-	private static class FastHeightGenerator extends NoiseBasedChunkGenerator
+	public static class FastHeightGenerator extends NoiseBasedChunkGenerator
 	{
 		private final SeedSurface surface;
 		
@@ -339,8 +348,20 @@ public class SeedStructures
 			this.surface = surface;
 		}
 		
+		#if MC_VER <= MC_26_3_0
 		@Override
 		public int getBaseHeight(int blockX, int blockZ, Heightmap.Types type, LevelHeightAccessor heightAccessor, RandomState randomState)
+		{ return this.getHeight(blockX, blockZ, type); }
+		#else
+		@Override
+		public int getFirstFreeHeight(int blockX, int blockZ, Heightmap.Types type, LevelHeightAccessor heightAccessor, RandomState randomState)
+		{ return this.getHeight(blockX, blockZ, type); }
+		@Override
+		public int getFirstOccupiedHeight(int blockX, int blockZ, Heightmap.Types type, LevelHeightAccessor heightAccessor, RandomState randomState)
+		{ return this.getHeight(blockX, blockZ, type) - 1; }
+		#endif
+		
+		private int getHeight(int blockX, int blockZ, Heightmap.Types type)
 		{
 			int groundTopY = this.surface.getGroundTopY(blockX, blockZ);
 			boolean ignoreWater = (type == Heightmap.Types.OCEAN_FLOOR || type == Heightmap.Types.OCEAN_FLOOR_WG);

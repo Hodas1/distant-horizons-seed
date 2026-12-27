@@ -24,6 +24,7 @@ public class FastJigsawSpace { }
 
 #else
 
+import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -35,49 +36,49 @@ import java.util.IdentityHashMap;
 /**
  * When Minecraft creates a village it keeps track of the free space with a single {@link VoxelShape},
  * which becomes slower with each building that's cut out of it. <br>
- * This just remembers a list of boxes, the result is the same. <br><br>
- * 
- * Only used by threads that are searching buildings for DH, normal world generation isn't changed.
+ * This just remembers a list of boxes, the result is the same.
  */
 public class FastJigsawSpace
 {
-	private static final ThreadLocal<IdentityHashMap<VoxelShape, ArrayList<AABB>>> USED_BOXES_REF = new ThreadLocal<>();
+	private final IdentityHashMap<VoxelShape, ArrayList<AABB>> usedBoxesByShape = new IdentityHashMap<>();
 	
 	
 	
-	public static void start() { USED_BOXES_REF.set(new IdentityHashMap<>()); }
-	public static void stop() { USED_BOXES_REF.remove(); }
+	/** Normal world generation isn't changed. */
+	@Nullable
+	public static FastJigsawSpace createFor(ChunkGenerator generator)
+	{ return (generator instanceof SeedStructures.FastHeightGenerator) ? new FastJigsawSpace() : null; }
+	
+	
 	
 	/** 
 	 * Replaces cutting the box out of the free space. 
 	 * @return false if Minecraft's method should be used
 	 */
-	public static boolean tryUseSpace(VoxelShape freeSpace, VoxelShape box, BooleanOp operator)
+	public boolean tryUseSpace(VoxelShape freeSpace, VoxelShape box, BooleanOp operator)
 	{
-		IdentityHashMap<VoxelShape, ArrayList<AABB>> usedBoxes = USED_BOXES_REF.get();
-		if (usedBoxes == null || operator != BooleanOp.ONLY_FIRST || box.isEmpty())
+		if (operator != BooleanOp.ONLY_FIRST || box.isEmpty())
 		{
 			return false;
 		}
 		
-		usedBoxes.computeIfAbsent(freeSpace, (shape) -> new ArrayList<>()).add(box.bounds());
+		this.usedBoxesByShape.computeIfAbsent(freeSpace, (shape) -> new ArrayList<>()).add(box.bounds());
 		return true;
 	}
 	
 	/** @return true if something that was added by {@link #tryUseSpace} is in the way */
-	public static boolean isUsed(VoxelShape freeSpace, VoxelShape box, BooleanOp operator)
+	public boolean isUsed(VoxelShape freeSpace, VoxelShape box, BooleanOp operator)
 	{
-		IdentityHashMap<VoxelShape, ArrayList<AABB>> usedBoxes = USED_BOXES_REF.get();
-		@Nullable ArrayList<AABB> boxes = (usedBoxes != null && operator == BooleanOp.ONLY_SECOND) ? usedBoxes.get(freeSpace) : null;
-		if (boxes == null)
+		ArrayList<AABB> usedBoxes = (operator == BooleanOp.ONLY_SECOND) ? this.usedBoxesByShape.get(freeSpace) : null;
+		if (usedBoxes == null)
 		{
 			return false;
 		}
 		
 		AABB bounds = box.bounds();
-		for (int i = 0; i < boxes.size(); i++)
+		for (int i = 0; i < usedBoxes.size(); i++)
 		{
-			if (boxes.get(i).intersects(bounds))
+			if (usedBoxes.get(i).intersects(bounds))
 			{
 				return true;
 			}

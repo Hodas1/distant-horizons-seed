@@ -31,8 +31,19 @@ import org.jetbrains.annotations.Nullable;
  */
 public interface ISeedWorldProvider extends IBindable
 {
+	/** 
+	 * Finding out which seed the server uses may need a few chunks. <br>
+	 * Must be called on the render thread.
+	 * 
+	 * @return true if {@link ISeedWorldProvider#hasSeedFor} can be used, otherwise this should be called again later
+	 */
+	default boolean isSeedCheckDone(@NotNull IClientLevelWrapper clientLevelWrapper) { return true; }
+	
 	/** @return true if the user configured a seed and that seed matches the one used by the given level */
 	boolean hasSeedFor(@NotNull IClientLevelWrapper clientLevelWrapper);
+	
+	/** @return false if the distant terrain can only be calculated, {@link ISeedWorldProvider#getOrCreateServerLevel} isn't supported then */
+	default boolean canGenerateFully() { return true; }
 	
 	/**
 	 * Creating the first level is slow, never call this on the render thread.

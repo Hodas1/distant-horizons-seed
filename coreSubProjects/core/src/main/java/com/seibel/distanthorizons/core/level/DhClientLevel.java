@@ -321,7 +321,8 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 		{
 			// can be changed in the settings at any time
 			WorldGenUtil.seedMaxRegenDistanceInBlocks = Objects.requireNonNull(this.seedWorldProvider).getMaxDetailedDistanceInBlocks();
-			return Config.Common.WorldGenerator.generatorPlan.get().generationEnabled
+			return this.seedWorldProvider.canGenerateFully()
+				&& Config.Common.WorldGenerator.generatorPlan.get().generationEnabled
 				&& MC_CLIENT.getWrappedClientLevel() == this.levelWrapper
 				&& this.clientside.isRendering();
 		}
@@ -495,6 +496,7 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 			messageList.add("Seed generation: " 
 				+ (this.seedGenerationFailed ? (r+"failed, see log"+cf) 
 				: this.seedGeneratorRunning && this.seedWorldProvider.isPausedByLowFps() ? (y+"paused"+cf+", FPS below "+this.seedWorldProvider.getMinFps())
+				: !this.seedWorldProvider.canGenerateFully() ? "distant terrain only"
 				: this.seedGeneratorRunning ? (g+"active"+cf+", max tasks "+this.seedWorldProvider.getMaxConcurrentTasks()) 
 				: "waiting"));
 		}

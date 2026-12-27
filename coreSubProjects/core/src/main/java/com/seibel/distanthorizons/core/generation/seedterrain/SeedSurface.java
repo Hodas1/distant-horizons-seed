@@ -74,6 +74,14 @@ public final class SeedSurface
 		return (int) Math.ceil(near + (far - near) * shareX);
 	}
 	
+	/** @return the biome at the surface */
+	public String getBiomeName(int blockX, int blockZ)
+	{
+		SeedTerrainSolver.Grid grid = this.gridRef.get();
+		this.solver.solveClimate(grid, blockX, blockZ, TILE_STEP, 1, 1);
+		return this.biomeTable.getBiomeNames()[this.biomeTable.getBiome(grid.temperature[0], grid.vegetation[0], grid.continents[0], grid.erosion[0], grid.ridges[0])];
+	}
+	
 	public String[] getBiomeNames() { return this.biomeTable.getBiomeNames(); }
 	
 	/**

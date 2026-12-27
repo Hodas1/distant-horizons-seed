@@ -27,7 +27,11 @@ public class SeedForests { }
 import com.seibel.distanthorizons.core.pos.DhSectionPos;
 import net.minecraft.core.QuartPos;
 import net.minecraft.server.level.ServerLevel;
+#if MC_VER <= MC_26_3_0
 import net.minecraft.world.level.biome.BiomeResolver;
+#else
+import net.minecraft.world.level.biome.NoiseBiomeResolver;
+#endif
 
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongPredicate;
@@ -43,7 +47,7 @@ public class SeedForests implements LongPredicate
 	/** in each axis */
 	private static final int SAMPLE_COUNT = 2;
 	
-	private final BiomeResolver biomeResolver;
+	private final #if MC_VER <= MC_26_3_0 BiomeResolver #else NoiseBiomeResolver #endif biomeResolver;
 	private final ConcurrentHashMap<Long, Boolean> resultByPos = new ConcurrentHashMap<>();
 	
 	

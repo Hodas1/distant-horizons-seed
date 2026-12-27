@@ -138,6 +138,12 @@ public class DhClientWorld extends AbstractDhWorld implements IDhClientWorld
 				return null;
 			}
 			
+			ISeedWorldProvider seedWorldProvider = SingletonInjector.INSTANCE.get(ISeedWorldProvider.class);
+			if (seedWorldProvider != null && !seedWorldProvider.isSeedCheckDone(clientLevelWrapper))
+			{
+				return null;
+			}
+			
 			DhClientLevel level = new DhClientLevel(this.saveStructure, clientLevelWrapper, this.networkState);
 			this.clientLevelWrapperSetByDhId.computeIfAbsent(clientLevelWrapper.getDhIdentifier(), (dhId) -> Collections.synchronizedSet(new HashSet<>())).add(clientLevelWrapper);
 			

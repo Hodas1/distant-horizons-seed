@@ -143,7 +143,8 @@ public final class SeedTerrain
 	//=============//
 	//region
 	
-	public SeedTerrain(IClientLevelWrapper levelWrapper, long seed, SeedTerrainSolver solver, SeedBiomeTable biomeTable, ISeedStructureFinder structureFinder)
+	/** @param structureFinder if null the terrain won't have any structures */
+	public SeedTerrain(IClientLevelWrapper levelWrapper, long seed, SeedTerrainSolver solver, SeedBiomeTable biomeTable, @Nullable ISeedStructureFinder structureFinder)
 	{
 		this.buildingCache = new SeedBuildingCache(structureFinder);
 		this.levelWrapper = levelWrapper;

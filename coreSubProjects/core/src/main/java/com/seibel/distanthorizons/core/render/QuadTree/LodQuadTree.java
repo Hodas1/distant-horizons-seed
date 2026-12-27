@@ -925,11 +925,20 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		boolean zoomedIn = (zoom.magnification > CameraZoom.NOT_ZOOMED_MAGNIFICATION);
 		
 		ArrayList<LodRenderSection> loadSectionList = new ArrayList<>(nodesNeedingLoading);
+		// a section can finish loading during the sort
+		HashSet<LodRenderSection> reloadSections = new HashSet<>();
+		for (LodRenderSection renderSection : loadSectionList)
+		{
+			if (renderSection.canRender())
+			{
+				reloadSections.add(renderSection);
+			}
+		}
 		loadSectionList.sort((LodRenderSection a, LodRenderSection b) ->
 		{
 			// first time loads before reloads
-			boolean aIsReload = a.canRender();
-			boolean bIsReload = b.canRender();
+			boolean aIsReload = reloadSections.contains(a);
+			boolean bIsReload = reloadSections.contains(b);
 			if (aIsReload != bIsReload)
 			{
 				return aIsReload ? 1 : -1;
@@ -1034,14 +1043,22 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		this.sortedMissingPosList.clear();
 		this.sortedMissingPosList.addAll(this.missingGenerationPosSet);
 		boolean nearestFirst = this.fullDataSourceProvider.retrieveNearestFirst();
-		DhVec3f lookVector = nearestFirst ? WorldGenUtil.getLookVectorOrNull() : null;
+		// the priority can change during the sort
+		HashMap<Long, Integer> priorityByPos = new HashMap<>();
+		if (nearestFirst)
+		{
+			DhVec3f lookVector = WorldGenUtil.getLookVectorOrNull();
+			for (int i = 0; i < this.sortedMissingPosList.size(); i++)
+			{
+				long pos = this.sortedMissingPosList.get(i);
+				priorityByPos.put(pos, WorldGenUtil.getNearestFirstPriority(pos, playerPos, lookVector));
+			}
+		}
 		this.sortedMissingPosList.sort((posA, posB) ->
 		{
 			if (nearestFirst)
 			{
-				return Integer.compare(
-					WorldGenUtil.getNearestFirstPriority(posA, playerPos, lookVector),
-					WorldGenUtil.getNearestFirstPriority(posB, playerPos, lookVector));
+				return Integer.compare(priorityByPos.get(posA), priorityByPos.get(posB));
 			}
 			
 			int aDist = DhSectionPos.getManhattanBlockDistance(posA, playerPos);

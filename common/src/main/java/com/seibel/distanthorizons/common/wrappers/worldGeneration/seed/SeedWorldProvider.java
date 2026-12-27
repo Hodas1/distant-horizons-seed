@@ -19,12 +19,13 @@ package com.seibel.distanthorizons.common.wrappers.worldGeneration.seed;
 
 import com.seibel.distanthorizons.core.wrapperInterfaces.worldGeneration.ISeedWorldProvider;
 
-#if MC_VER < MC_26_3_0
+#if MC_VER < MC_1_20_1
 
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrain;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IServerLevelWrapper;
 
-/** only supported on MC 26.3 and newer */
+/** only supported on MC 1.20.1 and newer */
 public class SeedWorldProvider implements ISeedWorldProvider
 {
 	public static final SeedWorldProvider INSTANCE = new SeedWorldProvider();
@@ -33,6 +34,8 @@ public class SeedWorldProvider implements ISeedWorldProvider
 	public boolean hasSeedFor(IClientLevelWrapper clientLevelWrapper) { return false; }
 	@Override
 	public IServerLevelWrapper getOrCreateServerLevel(IClientLevelWrapper clientLevelWrapper) { throw new UnsupportedOperationException(); }
+	@Override
+	public SeedTerrain createSeedTerrain(IClientLevelWrapper clientLevelWrapper) { return null; }
 	@Override
 	public int getMaxConcurrentTasks() { return 1; }
 	@Override
@@ -47,7 +50,10 @@ public class SeedWorldProvider implements ISeedWorldProvider
 
 #else
 
+#if MC_VER >= MC_26_3_0
 import com.seibel.distanthorizons.common.wrappers.world.ServerLevelWrapper;
+import net.minecraft.server.level.ServerLevel;
+#endif
 import com.mojang.blaze3d.platform.Monitor;
 import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.logging.DhLogger;
@@ -65,8 +71,13 @@ import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapp
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IServerLevelWrapper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+#if MC_VER > MC_26_3_0
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import java.util.Collections;
+import java.util.Map;
+import java.util.WeakHashMap;
+#endif
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
@@ -90,7 +101,8 @@ import java.util.OptionalLong;
 /**
  * Reads the seeds from a text file and creates a {@link SeedGhostServer} when one of them
  * matches the server the player is connected to. <br>
- * Servers send a hash of their seed to every client, so a wrong seed is never used.
+ * Servers send a hash of their seed to every client, so a wrong seed is never used. 
+ * (MC 26.4 and newer: see {@link SeedMatcher})
  */
 public class SeedWorldProvider implements ISeedWorldProvider
 {
@@ -119,9 +131,11 @@ public class SeedWorldProvider implements ISeedWorldProvider
 	private double lastStillZ = 0.0;
 	private long lastMoveMs = 0L;
 	
+	#if MC_VER >= MC_26_3_0
 	/** null until terrain needs to be generated */
 	@Nullable
 	private SeedGhostServer ghostServer = null;
+	#endif
 	
 	
 	
@@ -154,6 +168,9 @@ public class SeedWorldProvider implements ISeedWorldProvider
 			return OptionalLong.empty();
 		}
 		
+		#if MC_VER > MC_26_3_0
+		return this.seedByConnection.getOrDefault(Minecraft.getInstance().getConnection(), OptionalLong.empty());
+		#else
 		long levelHashedSeed = clientLevelWrapper.getHashedSeed();
 		for (long seed : this.readConfig())
 		{
@@ -163,12 +180,68 @@ public class SeedWorldProvider implements ISeedWorldProvider
 			}
 		}
 		return OptionalLong.empty();
+		#endif
 	}
+	
+	#if MC_VER > MC_26_3_0
+	/** all dimensions of a server use the same seed */
+	private final Map<ClientPacketListener, OptionalLong> seedByConnection = Collections.synchronizedMap(new WeakHashMap<>());
+	@Nullable
+	private SeedMatcher seedMatcher = null;
+	
+	@Override
+	public boolean isSeedCheckDone(@NotNull IClientLevelWrapper clientLevelWrapper)
+	{
+		ClientPacketListener connection = Minecraft.getInstance().getConnection();
+		if (connection == null
+			|| this.seedByConnection.containsKey(connection)
+			// the other dimensions can't be calculated
+			|| getDimension(clientLevelWrapper) != Level.OVERWORLD)
+		{
+			return true;
+		}
+		
+		try
+		{
+			ClientLevel level = (ClientLevel) clientLevelWrapper.getWrappedMcObject();
+			if (this.seedMatcher == null || this.seedMatcher.getLevel() != level)
+			{
+				List<Long> seeds = this.readConfig();
+				if (seeds.isEmpty())
+				{
+					this.seedByConnection.put(connection, OptionalLong.empty());
+					return true;
+				}
+				this.seedMatcher = new SeedMatcher(level, seeds, new SeedBiomeTable(createBiomeBoxes()), SeedWorldProvider::openGameFile);
+			}
+			
+			if (!this.seedMatcher.update())
+			{
+				return false;
+			}
+			this.seedByConnection.put(connection, this.seedMatcher.getSeed());
+		}
+		catch (Exception e)
+		{
+			LOGGER.error("Unable to find out if one of the seeds from ["+CONFIG_FILE_NAME+"] matches, error: ["+e.getMessage()+"].", e);
+			this.seedByConnection.put(connection, OptionalLong.empty());
+		}
+		this.seedMatcher = null;
+		return true;
+	}
+	#endif
 	
 	private static ResourceKey<Level> getDimension(IClientLevelWrapper clientLevelWrapper)
 	{ return ((ClientLevel) clientLevelWrapper.getWrappedMcObject()).dimension(); }
 	private static boolean isVanillaDimension(ResourceKey<Level> dimension)
-	{ return dimension == Level.OVERWORLD || dimension == Level.NETHER || dimension == Level.END; }
+	{ 
+		#if MC_VER >= MC_26_3_0
+		return dimension == Level.OVERWORLD || dimension == Level.NETHER || dimension == Level.END;
+		#else
+		// the others can only be generated by the hidden world
+		return dimension == Level.OVERWORLD;
+		#endif
+	}
 	
 	private List<Long> readConfig() throws IOException
 	{
@@ -235,7 +308,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 		// The game lowers its own limit when the player is AFK, in a menu, or if VSync is on.
 		// That doesn't mean the computer is struggling.
 		Minecraft minecraft = Minecraft.getInstance();
-		double fpsLimit = minecraft.getFramerateLimitTracker().getFramerateLimit();
+		double fpsLimit = #if MC_VER < MC_1_21_3 minecraft.options.framerateLimit().get() #else minecraft.getFramerateLimitTracker().getFramerateLimit() #endif;
 		if (minecraft.options.enableVsync().get())
 		{
 			fpsLimit = Math.min(fpsLimit, getRefreshRate(minecraft));
@@ -306,7 +379,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 		try
 		{
 			Monitor monitor = minecraft.getWindow().findBestMonitor();
-			float refreshRate = (monitor != null) ? monitor.currentMode().getRefreshRate() : 0f;
+			float refreshRate = (monitor != null) ? monitor.#if MC_VER <= MC_1_21_11 getCurrentMode() #else currentMode() #endif .getRefreshRate() : 0f;
 			return (refreshRate > 0f) ? refreshRate : Double.MAX_VALUE;
 		}
 		catch (Exception e)
@@ -328,6 +401,15 @@ public class SeedWorldProvider implements ISeedWorldProvider
 	//========//
 	//region
 	
+	@Override
+	public boolean canGenerateFully() { return #if MC_VER >= MC_26_3_0 true #else false #endif; }
+	
+	#if MC_VER < MC_26_3_0
+	@Override
+	@NotNull
+	public IServerLevelWrapper getOrCreateServerLevel(@NotNull IClientLevelWrapper clientLevelWrapper)
+	{ throw new UnsupportedOperationException("The hidden seed world is only supported on MC 26.3 and newer."); }
+	#else
 	@Override
 	@NotNull
 	public synchronized IServerLevelWrapper getOrCreateServerLevel(@NotNull IClientLevelWrapper clientLevelWrapper) throws Exception
@@ -359,6 +441,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 		WorldGenUtil.seedForestChecker = new SeedForests(ghostLevel);
 		return ServerLevelWrapper.getWrapper(ghostLevel);
 	}
+	#endif
 	
 	@Override
 	@Nullable
@@ -370,8 +453,9 @@ public class SeedWorldProvider implements ISeedWorldProvider
 			return null;
 		}
 		ClientLevel clientLevel = (ClientLevel) clientLevelWrapper.getWrappedMcObject();
-		if (clientLevel.getMinY() != SeedTerrainSolver.MIN_Y
-			|| clientLevel.getMinY() + clientLevel.getHeight() != SeedTerrainSolver.MAX_Y)
+		int minY = #if MC_VER < MC_1_21_3 clientLevel.getMinBuildHeight() #else clientLevel.getMinY() #endif;
+		if (minY != SeedTerrainSolver.MIN_Y
+			|| minY + clientLevel.getHeight() != SeedTerrainSolver.MAX_Y)
 		{
 			LOGGER.info("Distant terrain can't be calculated from the seed because the world has a different height than vanilla's.");
 			return null;
@@ -384,7 +468,8 @@ public class SeedWorldProvider implements ISeedWorldProvider
 			long startMs = System.currentTimeMillis();
 			SeedTerrainSolver solver = new SeedTerrainSolver(seed, SeedWorldProvider::openGameFile);
 			SeedBiomeTable biomeTable = new SeedBiomeTable(createBiomeBoxes());
-			SeedTerrain terrain = new SeedTerrain(clientLevelWrapper, seed, solver, biomeTable, new GhostStructureFinder(clientLevelWrapper, new SeedSurface(solver, biomeTable)));
+			SeedTerrain terrain = new SeedTerrain(clientLevelWrapper, seed, solver, biomeTable, 
+				#if MC_VER >= MC_26_3_0 new GhostStructureFinder(clientLevelWrapper, new SeedSurface(solver, biomeTable)) #else /*structures*/ null #endif);
 			LOGGER.info("Distant terrain will be calculated directly from the seed, prepared in ["+(System.currentTimeMillis() - startMs)+"] ms.");
 			return terrain;
 		}
@@ -394,6 +479,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 			return null;
 		}
 	}
+	#if MC_VER >= MC_26_3_0
 	/** Starting the ghost server takes a while, so it's only done once the first structure is needed. */
 	private static class GhostStructureFinder implements ISeedStructureFinder
 	{
@@ -419,6 +505,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 			return this.structures.getBuildings(minBlockX, minBlockZ, blockWidth, this.surface);
 		}
 	}
+	#endif
 	/** @param path inside of vanilla's world generation data */
 	@Nullable
 	private static InputStream openGameFile(String path) { return Minecraft.class.getResourceAsStream("/data/minecraft/worldgen/" + path); }
@@ -437,7 +524,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 				continue;
 			}
 			boxes.add(new SeedBiomeTable.Box(
-				pair.getSecond().identifier().toString(),
+				pair.getSecond()#if MC_VER <= MC_1_21_10 .location() #else .identifier() #endif .toString(),
 				new long[] {
 					point.temperature().min(), point.temperature().max(),
 					point.humidity().min(), point.humidity().max(),
@@ -452,12 +539,14 @@ public class SeedWorldProvider implements ISeedWorldProvider
 	@Override
 	public synchronized void closeAll()
 	{
+		#if MC_VER >= MC_26_3_0
 		if (this.ghostServer != null)
 		{
 			WorldGenUtil.seedForestChecker = null;
 			this.ghostServer.closeGhost();
 			this.ghostServer = null;
 		}
+		#endif
 	}
 	
 	//endregion

@@ -2,10 +2,10 @@ package com.seibel.distanthorizons.fabric.mixins.client;
 
 import org.spongepowered.asm.mixin.Mixin;
 
-#if MC_VER < MC_26_3_0
+#if MC_VER < MC_1_20_1
 import net.minecraft.client.Minecraft;
 
-/** only supported on MC 26.3 and newer */
+/** only supported on MC 1.20.1 and newer */
 @Mixin(Minecraft.class)
 public class MixinMouseZoom { }
 
@@ -28,7 +28,7 @@ public class MixinMouseZoom
 	private double accumulatedDY;
 	
 	@Inject(method = "turnPlayer", at = @At("HEAD"))
-	private void slowDownWhileZoomed(double movementTime, CallbackInfo callback)
+	private void slowDownWhileZoomed(#if MC_VER >= MC_1_20_6 double movementTime, #endif CallbackInfo callback)
 	{
 		double magnification = ZoomKey.getMagnification();
 		// these are reset right after the player is turned

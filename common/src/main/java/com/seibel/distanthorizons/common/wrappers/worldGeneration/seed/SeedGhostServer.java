@@ -222,7 +222,8 @@ public class SeedGhostServer extends MinecraftServer
 			Optional.empty(), Proxy.NO_PROXY, DataFixers.getDataFixer(),
 			// never used, nobody can join
 			new Services(null, ServicesKeySet.EMPTY, null, null, null),
-			LoggingLevelLoadListener.forDedicatedServer(), /*propagatesCrashes*/ false, new NotificationManager());
+			LoggingLevelLoadListener.forDedicatedServer(), /*propagatesCrashes*/ false, new NotificationManager()
+			#if MC_VER > MC_26_3_0 , /*keyRotationPeriodInMs*/ 0L #endif);
 		
 		this.seed = seed;
 		this.tempFolder = tempFolder;
@@ -272,7 +273,8 @@ public class SeedGhostServer extends MinecraftServer
 		
 		ServerLevel level = new ServerLevel(
 			this, Util.backgroundExecutor(), this.storageSource, levelData,
-			dimension, levelStem, /*debug world*/ false, BiomeManager.obfuscateSeed(this.seed),
+			dimension, levelStem,
+			#if MC_VER <= MC_26_3_0 /*debug world*/ false, BiomeManager.obfuscateSeed(this.seed), #endif
 			Collections.emptyList(), /*tick time*/ false);
 		level.noSave = true;
 		this.levels.put(dimension, level);

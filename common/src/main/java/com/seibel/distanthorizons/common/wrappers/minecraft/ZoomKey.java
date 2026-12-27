@@ -17,9 +17,9 @@
 
 package com.seibel.distanthorizons.common.wrappers.minecraft;
 
-#if MC_VER < MC_26_3_0
+#if MC_VER < MC_1_20_1
 
-/** only supported on MC 26.3 and newer */
+/** only supported on MC 1.20.1 and newer */
 public class ZoomKey { }
 
 #else
@@ -27,7 +27,11 @@ public class ZoomKey { }
 import com.mojang.blaze3d.platform.InputConstants;
 import com.seibel.distanthorizons.core.config.Config;
 import net.minecraft.client.KeyMapping;
+#if MC_VER >= MC_1_21_11
 import net.minecraft.resources.Identifier;
+#elif MC_VER >= MC_1_21_9
+import net.minecraft.resources.ResourceLocation;
+#endif
 
 /**
  * Zooms in while a key is held. <br>
@@ -39,7 +43,15 @@ public class ZoomKey
 	/** can be changed in MC's controls menu */
 	public static final KeyMapping KEY = new KeyMapping(
 		"key.distanthorizons.zoom", InputConstants.KEY_C,
-		KeyMapping.Category.register(Identifier.fromNamespaceAndPath("distanthorizons", "keys")));
+		#if MC_VER >= MC_1_21_11
+		KeyMapping.Category.register(Identifier.fromNamespaceAndPath("distanthorizons", "keys"))
+		#elif MC_VER >= MC_1_21_9
+		KeyMapping.Category.register(ResourceLocation.fromNamespaceAndPath("distanthorizons", "keys"))
+		#else
+		// same translation as in the newer versions
+		"key.category.distanthorizons.keys"
+		#endif
+		);
 	
 	/** how long it takes to zoom in or out */
 	private static final double ZOOM_TIME_IN_SEC = 0.06;

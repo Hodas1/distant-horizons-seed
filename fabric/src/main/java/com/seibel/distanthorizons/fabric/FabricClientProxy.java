@@ -107,7 +107,9 @@ public class FabricClientProxy implements AbstractModInitializer.IEventProxy
 	{
 		LOGGER.info("Registering Fabric Client Events");
 		
-		#if MC_VER >= MC_26_3_0
+		#if MC_VER >= MC_1_20_1 && MC_VER <= MC_1_21_11
+		net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper.registerKeyBinding(com.seibel.distanthorizons.common.wrappers.minecraft.ZoomKey.KEY);
+		#elif MC_VER > MC_1_21_11
 		net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper.registerKeyMapping(com.seibel.distanthorizons.common.wrappers.minecraft.ZoomKey.KEY);
 		#endif
 		

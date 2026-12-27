@@ -41,6 +41,8 @@ final class SeedBuildingCache
 	/** the positions are small and most don't have any buildings, so this only prevents endless growth */
 	private static final int MAX_POSITION_COUNT = 50_000;
 	
+	/** null if structures aren't supported */
+	@Nullable
 	private final ISeedStructureFinder finder;
 	private final ConcurrentHashMap<Long, List<SeedBuilding>> buildingsByPos = new ConcurrentHashMap<>();
 	private final ThreadPoolExecutor executor;
@@ -52,7 +54,7 @@ final class SeedBuildingCache
 	
 	
 	
-	SeedBuildingCache(ISeedStructureFinder finder)
+	SeedBuildingCache(@Nullable ISeedStructureFinder finder)
 	{
 		this.finder = finder;
 		this.executor = new ThreadPoolExecutor(1, 1, 5L, TimeUnit.SECONDS, new NewestFirstQueue(), (runnable) ->
@@ -75,7 +77,7 @@ final class SeedBuildingCache
 		{
 			return buildings;
 		}
-		if (this.failed || this.executor.isShutdown())
+		if (this.finder == null || this.failed || this.executor.isShutdown())
 		{
 			return Collections.emptyList();
 		}
