@@ -53,7 +53,9 @@ import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import com.mojang.datafixers.util.Pair;
+import com.seibel.distanthorizons.core.generation.seedterrain.ISeedStructureFinder;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedBiomeTable;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedBuilding;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrain;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrainSolver;
 import com.seibel.distanthorizons.core.render.CameraZoom;
@@ -81,6 +83,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.OptionalLong;
 
 /**
@@ -365,6 +368,13 @@ public class SeedWorldProvider implements ISeedWorldProvider
 		{
 			return null;
 		}
+		ClientLevel clientLevel = (ClientLevel) clientLevelWrapper.getWrappedMcObject();
+		if (clientLevel.getMinY() != SeedTerrainSolver.MIN_Y
+			|| clientLevel.getMinY() + clientLevel.getHeight() != SeedTerrainSolver.MAX_Y)
+		{
+			LOGGER.info("Distant terrain can't be calculated from the seed because the world has a different height than vanilla's.");
+			return null;
+		}
 		
 		try
 		{
@@ -373,7 +383,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 			long startMs = System.currentTimeMillis();
 			SeedTerrainSolver solver = new SeedTerrainSolver(seed, SeedWorldProvider::openGameFile);
 			SeedBiomeTable biomeTable = new SeedBiomeTable(createBiomeBoxes());
-			SeedTerrain terrain = new SeedTerrain(clientLevelWrapper, seed, solver, biomeTable);
+			SeedTerrain terrain = new SeedTerrain(clientLevelWrapper, seed, solver, biomeTable, new GhostStructureFinder(clientLevelWrapper));
 			LOGGER.info("Distant terrain will be calculated directly from the seed, prepared in ["+(System.currentTimeMillis() - startMs)+"] ms.");
 			return terrain;
 		}
@@ -381,6 +391,26 @@ public class SeedWorldProvider implements ISeedWorldProvider
 		{
 			LOGGER.error("Unable to calculate terrain directly from the seed, the slower generator will be used instead. Error: ["+e.getMessage()+"].", e);
 			return null;
+		}
+	}
+	/** Starting the ghost server takes a while, so it's only done once the first structure is needed. */
+	private static class GhostStructureFinder implements ISeedStructureFinder
+	{
+		private final IClientLevelWrapper clientLevelWrapper;
+		@Nullable
+		private SeedStructures structures = null;
+		
+		private GhostStructureFinder(IClientLevelWrapper clientLevelWrapper) { this.clientLevelWrapper = clientLevelWrapper; }
+		
+		@Override
+		public List<SeedBuilding> getBuildings(int minBlockX, int minBlockZ, int blockWidth) throws Exception
+		{
+			if (this.structures == null)
+			{
+				IServerLevelWrapper ghostLevel = INSTANCE.getOrCreateServerLevel(this.clientLevelWrapper);
+				this.structures = Objects.requireNonNull(SeedGhostServer.getStructuresOrNull((ServerLevel) ghostLevel.getWrappedMcObject()));
+			}
+			return this.structures.getBuildings(minBlockX, minBlockZ, blockWidth);
 		}
 	}
 	/** @param path inside of vanilla's world generation data */

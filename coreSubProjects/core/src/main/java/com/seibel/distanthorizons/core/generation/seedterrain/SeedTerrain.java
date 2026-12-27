@@ -39,8 +39,10 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.function.LongConsumer;
 
 /**
  * Overworld terrain that is calculated from the seed whenever it's needed. <br><br>
@@ -60,12 +62,10 @@ public final class SeedTerrain
 	private static final float SNOW_NOISE_STRENGTH = 8.0f;
 	/** steeper ground is made of different blocks, in blocks per block */
 	static final float STEEP_SLOPE = 1.2f;
-	/** trees smaller than this aren't worth the additional data */
-	private static final int MIN_TREE_DETAIL_LEVEL = 1;
-	
 	/** columns with less finished terrain than this are replaced */
 	private static final byte MIN_STORED_STEP = EDhApiWorldGenerationStep.FEATURES.value;
 	
+	private final SeedBuildingCache buildingCache;
 	final SeedTerrainSolver solver;
 	final SeedBiomeTable biomeTable;
 	final SeedClayBands clayBands;
@@ -81,6 +81,8 @@ public final class SeedTerrain
 	final IBlockStateWrapper[] blocks;
 	/** the first one of {@link SeedClayBands#BLOCK_NAMES} in {@link SeedTerrain#blocks} */
 	final int firstBandBlock;
+	/** index in {@link SeedTerrain#blocks} */
+	final int dirtBlock;
 	/** used in a mix instead of a normal block index */
 	static final int BANDS = -1;
 	
@@ -97,6 +99,8 @@ public final class SeedTerrain
 		Mix water;
 		@Nullable
 		Mix leaves;
+		/** the lower part of grass blocks is dirt */
+		boolean hasDirtSides;
 	}
 	
 	/** Blocks and how common they are */
@@ -139,8 +143,9 @@ public final class SeedTerrain
 	//=============//
 	//region
 	
-	public SeedTerrain(IClientLevelWrapper levelWrapper, long seed, SeedTerrainSolver solver, SeedBiomeTable biomeTable)
+	public SeedTerrain(IClientLevelWrapper levelWrapper, long seed, SeedTerrainSolver solver, SeedBiomeTable biomeTable, ISeedStructureFinder structureFinder)
 	{
+		this.buildingCache = new SeedBuildingCache(structureFinder);
 		this.levelWrapper = levelWrapper;
 		this.solver = solver;
 		this.biomeTable = biomeTable;
@@ -160,6 +165,8 @@ public final class SeedTerrain
 			this.addBlock(name, indexByName, blockList);
 		}
 		
+		this.dirtBlock = this.addBlock("dirt", indexByName, blockList);
+		
 		this.biomes = new IBiomeWrapper[biomeNames.length];
 		this.looks = new Look[biomeNames.length];
 		for (int i = 0; i < biomeNames.length; i++)
@@ -174,6 +181,7 @@ public final class SeedTerrain
 			look.floor = this.createMix(biomeLooks[i].floor, indexByName, blockList);
 			look.water = this.createMix(biomeLooks[i].water, indexByName, blockList);
 			look.leaves = (biomeLooks[i].leaves != null) ? this.createMix(biomeLooks[i].leaves, indexByName, blockList) : null;
+			look.hasDirtSides = biomeLooks[i].ground.names[0].equals("grass_block");
 			this.looks[i] = look;
 		}
 		this.blocks = blockList.toArray(new IBlockStateWrapper[0]);
@@ -272,7 +280,19 @@ public final class SeedTerrain
 		return (block == BANDS) ? this.firstBandBlock + this.clayBands.get(topY - 1) : block;
 	}
 	
-	public static boolean showTrees() { return Config.Client.SeedTerrain.farTrees.get(); }
+	/** @return the buildings at this position, an empty list if they aren't known yet */
+	List<SeedBuilding> getBuildings(long pos)
+	{
+		return Config.Client.SeedTerrain.farStructures.get()
+			? this.buildingCache.get(pos)
+			: Collections.emptyList();
+	}
+	/** @param listener called if there are new buildings at a position, can be called from any thread */
+	public void setBuildingListener(LongConsumer listener) { this.buildingCache.onBuildingsFound = listener; }
+	
+	public void close() { this.buildingCache.close(); }
+	
+	public static boolean showTrees() { return Config.Client.SeedTerrain.distantTrees.get(); }
 	
 	/** @return between 0 and 1, only depends on the position */
 	static float random(int x, int z, int salt)
@@ -335,7 +355,9 @@ public final class SeedTerrain
 		int minBlockZ = DhSectionPos.getMinCornerBlockZ(dataSource.getPos()) + minZ * step + step / 2;
 		Area area = this.calculate(minBlockX, minBlockZ, step, sizeX, sizeZ);
 		float[] height = area.grid.height;
-		boolean showTrees = showTrees() && detailLevel >= MIN_TREE_DETAIL_LEVEL;
+		boolean showTrees = showTrees();
+		
+		List<SeedBuilding> buildings = (side == null) ? this.getBuildings(dataSource.getPos()) : Collections.emptyList();
 		
 		// looking up IDs is slow
 		HashMap<Long, Integer> idByBlockAndBiome = new HashMap<>();
@@ -379,7 +401,17 @@ public final class SeedTerrain
 				int surfaceY = underwater ? WATER_TOP_Y : topY;
 				int treeTopY = surfaceY;
 				int treeBottomY = surfaceY;
-				if (showTrees && !underwater && look.leaves != null)
+				SeedBuilding building = getHighestBuilding(buildings, blockX, blockZ, surfaceY);
+				if (building != null)
+				{
+					// goes down to the ground, so there's no gap if the terrain isn't exactly the same
+					int roofTopY = building.getRoofTop(blockX, blockZ, surfaceY);
+					int wallTopY = Math.max(surfaceY, Math.min(building.getWallTop(surfaceY), roofTopY));
+					this.addDataPoint(dataSource, column, idByBlockAndBiome, biome, air, -1, roofTopY, this.maxY, LodUtil.MAX_MC_LIGHT);
+					this.addDataPoint(dataSource, column, idByBlockAndBiome, biome, building.roofBlock, getBlockKey(building.roofBlock), wallTopY, roofTopY, LodUtil.MAX_MC_LIGHT);
+					this.addDataPoint(dataSource, column, idByBlockAndBiome, biome, building.wallBlock, getBlockKey(building.wallBlock), surfaceY, wallTopY, LodUtil.MAX_MC_LIGHT);
+				}
+				else if (showTrees && !underwater && look.leaves != null)
 				{
 					float treeTop = SeedTrees.getTreeTopAt(look.look, blockX, blockZ, step);
 					if (treeTop > 0.0f)
@@ -390,7 +422,10 @@ public final class SeedTerrain
 				}
 				
 				// from top to bottom
-				this.addDataPoint(dataSource, column, idByBlockAndBiome, biome, air, -1, treeTopY, this.maxY, LodUtil.MAX_MC_LIGHT);
+				if (building == null)
+				{
+					this.addDataPoint(dataSource, column, idByBlockAndBiome, biome, air, -1, treeTopY, this.maxY, LodUtil.MAX_MC_LIGHT);
+				}
 				if (treeTopY > treeBottomY)
 				{
 					int leaves = look.leaves.pick(random(blockX, blockZ, 3));
@@ -418,6 +453,30 @@ public final class SeedTerrain
 		}
 		dataSource.isEmpty = false;
 	}
+	/** @return null if there's no building above the surface */
+	@Nullable
+	private static SeedBuilding getHighestBuilding(List<SeedBuilding> buildings, int blockX, int blockZ, int surfaceY)
+	{
+		SeedBuilding highestBuilding = null;
+		int highestTop = surfaceY;
+		for (int i = 0; i < buildings.size(); i++)
+		{
+			SeedBuilding building = buildings.get(i);
+			if (building.containsColumn(blockX, blockZ))
+			{
+				int top = building.getRoofTop(blockX, blockZ, surfaceY);
+				if (top > highestTop)
+				{
+					highestTop = top;
+					highestBuilding = building;
+				}
+			}
+		}
+		return highestBuilding;
+	}
+	/** doesn't overlap with the indexes in {@link SeedTerrain#blocks} */
+	private static int getBlockKey(IBlockStateWrapper block) { return block.hashCode() | Integer.MIN_VALUE; }
+	
 	/** @param block if null the one at the given index is used */
 	private void addDataPoint(
 		FullDataSourceV2 dataSource, LongArrayList column, HashMap<Long, Integer> idByBlockAndBiome,

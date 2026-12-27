@@ -46,8 +46,8 @@ public final class SeedTerrainSolver
 	/** the size of the cells Minecraft interpolates the density in */
 	private static final int CELL_HEIGHT = 8;
 	
-	private static final int MIN_Y = -64;
-	private static final int MAX_Y = 320;
+	public static final int MIN_Y = -64;
+	public static final int MAX_Y = 320;
 	private static final int MAX_CELL = MAX_Y / CELL_HEIGHT;
 	private static final int MIN_CELL = MIN_Y / CELL_HEIGHT;
 	public static final int SEA_LEVEL = 63;

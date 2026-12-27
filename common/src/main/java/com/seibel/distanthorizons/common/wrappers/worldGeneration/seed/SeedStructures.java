@@ -26,6 +26,11 @@ public class SeedStructures { }
 
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.chunkFileHandling.ChunkFileReader;
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.step.StepStructureStart;
+import com.seibel.distanthorizons.common.wrappers.block.BlockStateWrapper;
+import com.seibel.distanthorizons.common.wrappers.world.ServerLevelWrapper;
+import com.seibel.distanthorizons.core.generation.seedterrain.ISeedStructureFinder;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedBuilding;
+import com.seibel.distanthorizons.core.wrapperInterfaces.world.IServerLevelWrapper;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import net.minecraft.core.Holder;
@@ -47,8 +52,9 @@ import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
-import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
 import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -60,7 +66,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * Finds the structures that can be seen from above (villages, temples, outposts, etc.) 
  * without generating the terrain around them.
  */
-public class SeedStructures
+public class SeedStructures implements ISeedStructureFinder
 {
 	private static final DhLogger LOGGER = new DhLoggerBuilder().build();
 	
@@ -68,6 +74,7 @@ public class SeedStructures
 	public static final int MAX_STRUCTURE_RADIUS_IN_CHUNKS = 8;
 	
 	private final ServerLevel level;
+	private final IServerLevelWrapper levelWrapper;
 	/** the structures that can be seen from above */
 	private final StructureGroup surfaceStructures;
 	/** the structures that are also shown on rough terrain, skipping the others is a lot faster */
@@ -75,7 +82,7 @@ public class SeedStructures
 	
 	/** the chunks a structure could be in, but the biome didn't allow it */
 	private final ConcurrentHashMap<Long, Boolean> emptyChunks = new ConcurrentHashMap<>();
-	private final ConcurrentHashMap<Long, List<Building>> buildingsByChunk = new ConcurrentHashMap<>();
+	private final ConcurrentHashMap<Long, List<SeedBuilding>> buildingsByChunk = new ConcurrentHashMap<>();
 	private volatile boolean errorLogged = false;
 	
 	
@@ -83,6 +90,7 @@ public class SeedStructures
 	public SeedStructures(ServerLevel level)
 	{
 		this.level = level;
+		this.levelWrapper = ServerLevelWrapper.getWrapper(level);
 		
 		ChunkGenerator generator = level.getChunkSource().getGenerator();
 		ChunkGeneratorStructureState levelState = level.getChunkSource().getGeneratorState();
@@ -182,39 +190,32 @@ public class SeedStructures
 	//===========//
 	//region
 	
-	/** @return simplified versions of every building that's (partially) in the given area */
-	public List<Building> getBuildings(int minBlockX, int minBlockZ, int blockWidth)
+	@Override
+	public List<SeedBuilding> getBuildings(int minBlockX, int minBlockZ, int blockWidth)
 	{
-		ArrayList<Building> buildings = new ArrayList<>();
+		ArrayList<SeedBuilding> buildings = new ArrayList<>();
 		int minChunkX = (minBlockX >> 4) - MAX_STRUCTURE_RADIUS_IN_CHUNKS;
 		int minChunkZ = (minBlockZ >> 4) - MAX_STRUCTURE_RADIUS_IN_CHUNKS;
 		int maxChunkX = ((minBlockX + blockWidth - 1) >> 4) + MAX_STRUCTURE_RADIUS_IN_CHUNKS;
 		int maxChunkZ = ((minBlockZ + blockWidth - 1) >> 4) + MAX_STRUCTURE_RADIUS_IN_CHUNKS;
-		for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++)
+		LongOpenHashSet chunks = this.farStructures.findPossibleChunks(minChunkX, minChunkZ, maxChunkX, maxChunkZ);
+		for (LongIterator iterator = chunks.iterator(); iterator.hasNext(); )
 		{
-			for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++)
+			long key = iterator.nextLong();
+			for (SeedBuilding building : this.getBuildingsStartingInChunk((int) (key >> 32), (int) key))
 			{
-				if (!this.farStructures.canStartInChunk(chunkX, chunkZ))
+				if (building.overlaps(minBlockX, minBlockZ, blockWidth))
 				{
-					continue;
-				}
-				
-				for (Building building : this.getBuildingsStartingInChunk(chunkX, chunkZ))
-				{
-					if (building.maxX >= minBlockX && building.minX < minBlockX + blockWidth
-						&& building.maxZ >= minBlockZ && building.minZ < minBlockZ + blockWidth)
-					{
-						buildings.add(building);
-					}
+					buildings.add(building);
 				}
 			}
 		}
 		return buildings;
 	}
-	private List<Building> getBuildingsStartingInChunk(int chunkX, int chunkZ)
+	private List<SeedBuilding> getBuildingsStartingInChunk(int chunkX, int chunkZ)
 	{
 		long key = toKey(chunkX, chunkZ);
-		List<Building> cachedBuildings = this.buildingsByChunk.get(key);
+		List<SeedBuilding> cachedBuildings = this.buildingsByChunk.get(key);
 		if (cachedBuildings != null)
 		{
 			return cachedBuildings;
@@ -224,7 +225,7 @@ public class SeedStructures
 		ChunkAccess chunk = ChunkFileReader.CreateProtoChunk(this.level, new ChunkPos(chunkX, chunkZ));
 		this.createStructures(chunk, this.farStructures);
 		
-		ArrayList<Building> buildings = new ArrayList<>();
+		ArrayList<SeedBuilding> buildings = new ArrayList<>();
 		for (StructureStart start : chunk.getAllStarts().values())
 		{
 			Identifier id = this.level.registryAccess().lookupOrThrow(Registries.STRUCTURE).getKey(start.getStructure());
@@ -236,7 +237,7 @@ public class SeedStructures
 			
 			for (StructurePiece piece : start.getPieces())
 			{
-				Building building = toBuilding(piece, style);
+				SeedBuilding building = toBuilding(piece, style);
 				if (building != null)
 				{
 					buildings.add(building);
@@ -244,12 +245,12 @@ public class SeedStructures
 			}
 		}
 		
-		List<Building> result = buildings.isEmpty() ? Collections.emptyList() : buildings;
+		List<SeedBuilding> result = buildings.isEmpty() ? Collections.emptyList() : buildings;
 		this.buildingsByChunk.put(key, result);
 		return result;
 	}
 	@Nullable
-	private static Building toBuilding(StructurePiece piece, BuildingStyle style)
+	private SeedBuilding toBuilding(StructurePiece piece, BuildingStyle style)
 	{
 		// roads and gardens follow the terrain
 		if (piece instanceof PoolElementStructurePiece
@@ -267,7 +268,10 @@ public class SeedStructures
 		
 		// these are only moved to the surface once they're placed
 		boolean onSurface = style.alwaysOnSurface || piece instanceof ScatteredFeaturePiece;
-		return new Building(box, style, onSurface);
+		return new SeedBuilding(
+			box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ(),
+			BlockStateWrapper.fromBlockState(style.wallBlock, this.levelWrapper), BlockStateWrapper.fromBlockState(style.roofBlock, this.levelWrapper), 
+			style.roof, onSurface);
 	}
 	
 	//endregion
@@ -282,7 +286,7 @@ public class SeedStructures
 	private static class StructureGroup
 	{
 		public final ChunkGeneratorStructureState state;
-		private final ArrayList<StructurePlacement> placements = new ArrayList<>();
+		private final ArrayList<RandomSpreadStructurePlacement> placements = new ArrayList<>();
 		
 		private StructureGroup(ChunkGeneratorStructureState levelState, ChunkGenerator generator, List<Holder<StructureSet>> structureSets)
 		{
@@ -291,10 +295,39 @@ public class SeedStructures
 				generator.getBiomeSource(), structureSets.stream());
 			for (Holder<StructureSet> structureSet : structureSets)
 			{
-				this.placements.add(structureSet.value().placement());
+				this.placements.add((RandomSpreadStructurePlacement) structureSet.value().placement());
 			}
 		}
 		
+		/** 
+		 * The same as calling {@link StructureGroup#canStartInChunk} for the whole area. <br> 
+		 * But there's at most one chunk in each of the large squares the structures are spread over, so only those are checked. 
+		 */
+		public LongOpenHashSet findPossibleChunks(int minChunkX, int minChunkZ, int maxChunkX, int maxChunkZ)
+		{
+			LongOpenHashSet chunks = new LongOpenHashSet();
+			for (int i = 0; i < this.placements.size(); i++)
+			{
+				RandomSpreadStructurePlacement placement = this.placements.get(i);
+				int spacing = placement.spacing();
+				for (int squareX = Math.floorDiv(minChunkX, spacing); squareX <= Math.floorDiv(maxChunkX, spacing); squareX++)
+				{
+					for (int squareZ = Math.floorDiv(minChunkZ, spacing); squareZ <= Math.floorDiv(maxChunkZ, spacing); squareZ++)
+					{
+						ChunkPos chunkPos = placement.getPotentialStructureChunk(this.state.getLevelSeed(), squareX * spacing, squareZ * spacing);
+						int chunkX = chunkPos.x();
+						int chunkZ = chunkPos.z();
+						if (chunkX >= minChunkX && chunkX <= maxChunkX
+							&& chunkZ >= minChunkZ && chunkZ <= maxChunkZ
+							&& placement.isStructureChunk(this.state, chunkX, chunkZ))
+						{
+							chunks.add(toKey(chunkX, chunkZ));
+						}
+					}
+				}
+			}
+			return chunks;
+		}
 		/** Fast, but the structure may still not exist due to the biome. */
 		public boolean canStartInChunk(int chunkX, int chunkZ)
 		{
@@ -309,16 +342,14 @@ public class SeedStructures
 		}
 	}
 	
-	private enum ERoof { FLAT, GABLE, PYRAMID }
-	
 	private static class BuildingStyle
 	{
 		public final BlockState wallBlock;
 		public final BlockState roofBlock;
-		public final ERoof roof;
+		public final SeedBuilding.ERoof roof;
 		public final boolean alwaysOnSurface;
 		
-		private BuildingStyle(Block wallBlock, Block roofBlock, ERoof roof, boolean alwaysOnSurface)
+		private BuildingStyle(Block wallBlock, Block roofBlock, SeedBuilding.ERoof roof, boolean alwaysOnSurface)
 		{
 			this.wallBlock = wallBlock.defaultBlockState();
 			this.roofBlock = roofBlock.defaultBlockState();
@@ -332,86 +363,20 @@ public class SeedStructures
 		{
 			switch (structureName)
 			{
-				case "village_plains": return new BuildingStyle(Blocks.COBBLESTONE, Blocks.OAK_PLANKS, ERoof.GABLE, false);
-				case "village_desert": return new BuildingStyle(Blocks.SMOOTH_SANDSTONE, Blocks.SMOOTH_SANDSTONE, ERoof.FLAT, false);
-				case "village_savanna": return new BuildingStyle(Blocks.ACACIA_LOG, Blocks.ACACIA_PLANKS, ERoof.GABLE, false);
-				case "village_snowy": return new BuildingStyle(Blocks.SPRUCE_PLANKS, Blocks.SNOW_BLOCK, ERoof.GABLE, false);
-				case "village_taiga": return new BuildingStyle(Blocks.COBBLESTONE, Blocks.SPRUCE_PLANKS, ERoof.GABLE, false);
-				case "pillager_outpost": return new BuildingStyle(Blocks.COBBLESTONE, Blocks.DARK_OAK_PLANKS, ERoof.FLAT, false);
-				case "mansion": return new BuildingStyle(Blocks.DARK_OAK_PLANKS, Blocks.DARK_OAK_PLANKS, ERoof.GABLE, false);
-				case "desert_pyramid": return new BuildingStyle(Blocks.SANDSTONE, Blocks.SANDSTONE, ERoof.PYRAMID, true);
-				case "jungle_pyramid": return new BuildingStyle(Blocks.MOSSY_COBBLESTONE, Blocks.MOSSY_COBBLESTONE, ERoof.PYRAMID, true);
-				case "swamp_hut": return new BuildingStyle(Blocks.SPRUCE_PLANKS, Blocks.SPRUCE_PLANKS, ERoof.FLAT, true);
-				case "igloo": return new BuildingStyle(Blocks.SNOW_BLOCK, Blocks.SNOW_BLOCK, ERoof.FLAT, true);
-				case "end_city": return new BuildingStyle(Blocks.PURPUR_BLOCK, Blocks.PURPUR_BLOCK, ERoof.FLAT, false);
+				case "village_plains": return new BuildingStyle(Blocks.COBBLESTONE, Blocks.OAK_PLANKS, SeedBuilding.ERoof.GABLE, false);
+				case "village_desert": return new BuildingStyle(Blocks.SMOOTH_SANDSTONE, Blocks.SMOOTH_SANDSTONE, SeedBuilding.ERoof.FLAT, false);
+				case "village_savanna": return new BuildingStyle(Blocks.ACACIA_LOG, Blocks.ACACIA_PLANKS, SeedBuilding.ERoof.GABLE, false);
+				case "village_snowy": return new BuildingStyle(Blocks.SPRUCE_PLANKS, Blocks.SNOW_BLOCK, SeedBuilding.ERoof.GABLE, false);
+				case "village_taiga": return new BuildingStyle(Blocks.COBBLESTONE, Blocks.SPRUCE_PLANKS, SeedBuilding.ERoof.GABLE, false);
+				case "pillager_outpost": return new BuildingStyle(Blocks.COBBLESTONE, Blocks.DARK_OAK_PLANKS, SeedBuilding.ERoof.FLAT, false);
+				case "mansion": return new BuildingStyle(Blocks.DARK_OAK_PLANKS, Blocks.DARK_OAK_PLANKS, SeedBuilding.ERoof.GABLE, false);
+				case "desert_pyramid": return new BuildingStyle(Blocks.SANDSTONE, Blocks.SANDSTONE, SeedBuilding.ERoof.PYRAMID, true);
+				case "jungle_pyramid": return new BuildingStyle(Blocks.MOSSY_COBBLESTONE, Blocks.MOSSY_COBBLESTONE, SeedBuilding.ERoof.PYRAMID, true);
+				case "swamp_hut": return new BuildingStyle(Blocks.SPRUCE_PLANKS, Blocks.SPRUCE_PLANKS, SeedBuilding.ERoof.FLAT, true);
+				case "igloo": return new BuildingStyle(Blocks.SNOW_BLOCK, Blocks.SNOW_BLOCK, SeedBuilding.ERoof.FLAT, true);
+				case "end_city": return new BuildingStyle(Blocks.PURPUR_BLOCK, Blocks.PURPUR_BLOCK, SeedBuilding.ERoof.FLAT, false);
 				// underwater, underground, or tiny
 				default: return null;
-			}
-		}
-	}
-	
-	/** All positions are absolute and inclusive */
-	public static class Building
-	{
-		public final int minX, minY, minZ;
-		public final int maxX, maxY, maxZ;
-		public final BlockState wallBlock;
-		public final BlockState roofBlock;
-		private final ERoof roof;
-		/** true if this stands on the terrain, no matter what the Y positions are */
-		private final boolean onSurface;
-		
-		
-		private Building(BoundingBox box, BuildingStyle style, boolean onSurface)
-		{
-			this.minX = box.minX();
-			this.minY = box.minY();
-			this.minZ = box.minZ();
-			this.maxX = box.maxX();
-			this.maxY = box.maxY();
-			this.maxZ = box.maxZ();
-			this.wallBlock = style.wallBlock;
-			this.roofBlock = style.roofBlock;
-			this.roof = style.roof;
-			this.onSurface = onSurface;
-		}
-		
-		public boolean containsColumn(int blockX, int blockZ)
-		{ return blockX >= this.minX && blockX <= this.maxX && blockZ >= this.minZ && blockZ <= this.maxZ; }
-		
-		/** @return the first Y position above the walls */
-		public int getWallTop(int surfaceY)
-		{
-			int bottomY = this.onSurface ? surfaceY : this.minY;
-			int height = (this.maxY - this.minY) + 1;
-			switch (this.roof)
-			{
-				case GABLE: return bottomY + (int) Math.ceil(height * 0.5);
-				case PYRAMID: return bottomY + 2;
-				default: return bottomY + height - 1;
-			}
-		}
-		/** @return the first Y position above the roof at the given column */
-		public int getRoofTop(int blockX, int blockZ, int surfaceY)
-		{
-			int bottomY = this.onSurface ? surfaceY : this.minY;
-			int top = bottomY + (this.maxY - this.minY) + 1;
-			int wallTop = this.getWallTop(surfaceY);
-			
-			int xEdgeDistance = Math.min(blockX - this.minX, this.maxX - blockX);
-			int zEdgeDistance = Math.min(blockZ - this.minZ, this.maxZ - blockZ);
-			switch (this.roof)
-			{
-				case GABLE:
-				{
-					// slopes down to the longer sides
-					boolean longerInX = (this.maxX - this.minX) >= (this.maxZ - this.minZ);
-					return Math.min(wallTop + 1 + (longerInX ? zEdgeDistance : xEdgeDistance), top);
-				}
-				case PYRAMID:
-					return Math.min(wallTop + 1 + Math.min(xEdgeDistance, zEdgeDistance), top);
-				default:
-					return top;
 			}
 		}
 	}

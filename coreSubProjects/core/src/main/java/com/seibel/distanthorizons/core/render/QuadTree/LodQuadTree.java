@@ -1222,10 +1222,9 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			}
 			worldGenDetail = DhSectionPos.SECTION_BLOCK_DETAIL_LEVEL;
 		}
-		
 		// Full detail takes a lot longer to generate, start with rough terrain so there's something to see.
 		// It's also applied to the smaller sections, which are then replaced starting next to the player.
-		if (worldGenDetail < WorldGenUtil.SEED_FIRST_SECTION_DETAIL_LEVEL
+		else if (worldGenDetail < WorldGenUtil.SEED_FIRST_SECTION_DETAIL_LEVEL
 			&& this.fullDataSourceProvider.retrieveNearestFirst())
 		{
 			worldGenDetail = WorldGenUtil.SEED_FIRST_SECTION_DETAIL_LEVEL;

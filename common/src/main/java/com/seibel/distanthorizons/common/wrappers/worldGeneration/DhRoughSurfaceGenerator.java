@@ -60,6 +60,7 @@ import com.mojang.datafixers.util.Pair;
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.seed.SeedGhostServer;
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.seed.SeedRoughDecorator;
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.seed.SeedStructures;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedBuilding;
 import net.minecraft.core.BlockPos;
 #endif
 
@@ -244,7 +245,7 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 			#if MC_VER >= MC_26_3_0
 			int columnWidth = BitShiftUtil.powerOfTwo(detailLevel);
 			SeedRoughDecorator.Decoration decoration = new SeedRoughDecorator.Decoration();
-			List<SeedStructures.Building> buildings = (this.seedDecorator != null)
+			List<SeedBuilding> buildings = (this.seedDecorator != null)
 				? this.seedDecorator.getBuildings(chunkPosMinX * 16, chunkPosMinZ * 16, columnWidth, width)
 				: Collections.emptyList();
 			#endif

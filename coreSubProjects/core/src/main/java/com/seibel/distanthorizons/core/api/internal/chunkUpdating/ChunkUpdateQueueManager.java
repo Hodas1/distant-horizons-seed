@@ -51,6 +51,7 @@ public class ChunkUpdateQueueManager implements AutoCloseable
 	public static final int MIN_MS_BETWEEN_OVERLOADED_LOG_MESSAGE = 30_000;
 	
 	public static final long UPDATE_DEBOUNCE_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
+	private static final long WAIT_FOR_READY_CHUNK_MS = 5L;
 	
 	/** limiting task count is needed to prevent infinite task growth if the CPU is overwhelmed */
 	private static final int MAX_EXECUTOR_TASK_COUNT_PER_THREAD = 8;
@@ -268,6 +269,12 @@ public class ChunkUpdateQueueManager implements AutoCloseable
 						this.queueThreadNotifier.wait();
 					}
 				}
+				else if (this.preUpdateQueue.isEmpty()
+					&& !this.canDispatchChunkUpdate())
+				{
+					// the next chunk isn't ready yet, checking again immediately would only waste a whole CPU core
+					Thread.sleep(WAIT_FOR_READY_CHUNK_MS);
+				}
 			}
 			catch (InterruptedException ignored)
 			{
@@ -349,12 +356,12 @@ public class ChunkUpdateQueueManager implements AutoCloseable
 		}
 	}
 	
-	private void tryDispatchReadyChunkUpdate()
+	private boolean canDispatchChunkUpdate()
 	{
 		ChunkUpdateData peekedUpdateData = this.updateQueue.peekClosest();
 		if (peekedUpdateData == null)
 		{
-			return;
+			return false;
 		}
 		
 		// wait for UPDATE_DEBOUNCE_NANOS before updating
@@ -362,18 +369,25 @@ public class ChunkUpdateQueueManager implements AutoCloseable
 		long updateWaitNanoTime = System.nanoTime() - peekedUpdateData.firstQueuedNanoTime;
 		if (updateWaitNanoTime < UPDATE_DEBOUNCE_NANOS)
 		{
-			return;
+			return false;
 		}
 		
 		PriorityTaskPicker.Executor executor = ThreadPoolUtil.getChunkToLodBuilderExecutor();
 		if (executor == null)
 		{
-			return;
+			return false;
 		}
 		
 		// don't let the executor add tasks infinitely
 		// (this can happen when flying around the world faster than the CPU can keep up)
-		if (executor.getQueueSize() > executor.getPoolSize() * MAX_EXECUTOR_TASK_COUNT_PER_THREAD)
+		return executor.getQueueSize() <= executor.getPoolSize() * MAX_EXECUTOR_TASK_COUNT_PER_THREAD;
+	}
+	
+	private void tryDispatchReadyChunkUpdate()
+	{
+		PriorityTaskPicker.Executor executor = ThreadPoolUtil.getChunkToLodBuilderExecutor();
+		if (executor == null 
+			|| !this.canDispatchChunkUpdate())
 		{
 			return;
 		}

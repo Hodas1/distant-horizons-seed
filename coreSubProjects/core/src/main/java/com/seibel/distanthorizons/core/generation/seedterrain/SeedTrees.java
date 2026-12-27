@@ -30,27 +30,34 @@ public final class SeedTrees
 	
 	/** width of a normal tree in blocks */
 	static final int TREE_WIDTH = 5;
-	/** ground covered by a single tree, crowns aren't square */
-	private static final float TREE_AREA = 19.0f;
+	/** ground covered by a single tree, crowns don't have corners */
+	private static final float TREE_AREA = TREE_WIDTH * TREE_WIDTH - 4;
 	/** the part of a tree below its leaves */
 	static final float TRUNK_SHARE = 0.4f;
-	/** squares can't get smaller than a tree */
-	private static final int MIN_CELL_WIDTH = 5;
+	private static final int MIN_CELL_WIDTH = 3;
 	private static final int MAX_CELL_WIDTH = 128;
+	/** how much lower the outer leaves are */
+	private static final float CROWN_EDGE_DROP = 2.0f;
 	
 	private SeedTrees() { }
 	
 	
 	
-	/** how many blocks wide the square around each tree is */
+	/**
+	 * There's one tree in each square with this width.
+	 * It can be anywhere in its square, so trees often overlap if there are a lot of them.
+	 */
 	static int getCellWidth(SeedBiomeLook look)
-	{ return Math.max(MIN_CELL_WIDTH, Math.min(MAX_CELL_WIDTH, Math.round((float) Math.sqrt(TREE_AREA / look.treeShare)))); }
+	{
+		double treesPerBlock = -Math.log(1.0 - Math.min(0.95, look.treeShare)) / TREE_AREA;
+		return Math.max(MIN_CELL_WIDTH, Math.min(MAX_CELL_WIDTH, (int) Math.round(Math.sqrt(1.0 / treesPerBlock))));
+	}
 	
 	/** @return X of the tree's first block */
 	static int getTreeX(int cellX, int cellZ, int cellWidth)
-	{ return cellX * cellWidth + (int) (SeedTerrain.random(cellX, cellZ, 1) * (cellWidth - TREE_WIDTH + 1)); }
+	{ return cellX * cellWidth + (int) (SeedTerrain.random(cellX, cellZ, 1) * cellWidth); }
 	static int getTreeZ(int cellX, int cellZ, int cellWidth)
-	{ return cellZ * cellWidth + (int) (SeedTerrain.random(cellX, cellZ, 2) * (cellWidth - TREE_WIDTH + 1)); }
+	{ return cellZ * cellWidth + (int) (SeedTerrain.random(cellX, cellZ, 2) * cellWidth); }
 	
 	/** @return how far above the ground the top of this tree is */
 	static float getTreeTop(SeedBiomeLook look, int cellX, int cellZ)
@@ -58,26 +65,54 @@ public final class SeedTrees
 	
 	/**
 	 * @param columnWidth in blocks
-	 * @return how far above the ground the top of the tree in this column is, 0 if there isn't one
+	 * @return how far above the ground the top of the highest tree in this column is, 0 if there isn't one
 	 */
 	static float getTreeTopAt(SeedBiomeLook look, int blockX, int blockZ, int columnWidth)
 	{
 		int cellWidth = getCellWidth(look);
-		if (columnWidth > cellWidth)
+		if (columnWidth > cellWidth * 2 || columnWidth > TREE_WIDTH)
 		{
 			// the column is larger than a tree and everything around it
-			return (SeedTerrain.random(blockX, blockZ, 5) < Math.sqrt(look.treeShare) && look.treeShare >= DENSE_SHARE)
+			return (look.treeShare >= DENSE_SHARE && SeedTerrain.random(blockX, blockZ, 5) < Math.sqrt(look.treeShare))
 				? getTreeTop(look, blockX, blockZ)
 				: 0.0f;
 		}
 		
-		int cellX = Math.floorDiv(blockX, cellWidth);
-		int cellZ = Math.floorDiv(blockZ, cellWidth);
-		int distanceX = blockX - getTreeX(cellX, cellZ, cellWidth);
-		int distanceZ = blockZ - getTreeZ(cellX, cellZ, cellWidth);
-		return (distanceX >= 0 && distanceX < TREE_WIDTH && distanceZ >= 0 && distanceZ < TREE_WIDTH)
-			? getTreeTop(look, cellX, cellZ)
-			: 0.0f;
+		float highestTop = 0.0f;
+		int maxCellX = Math.floorDiv(blockX, cellWidth);
+		int maxCellZ = Math.floorDiv(blockZ, cellWidth);
+		// trees that start in one square can end in another
+		for (int cellX = Math.floorDiv(blockX - TREE_WIDTH + 1, cellWidth); cellX <= maxCellX; cellX++)
+		{
+			int distanceToCellX = blockX - cellX * cellWidth;
+			for (int cellZ = Math.floorDiv(blockZ - TREE_WIDTH + 1, cellWidth); cellZ <= maxCellZ; cellZ++)
+			{
+				int x = distanceToCellX - (int) (SeedTerrain.random(cellX, cellZ, 1) * cellWidth);
+				if (x < 0 || x >= TREE_WIDTH)
+				{
+					continue;
+				}
+				int z = blockZ - getTreeZ(cellX, cellZ, cellWidth);
+				if (z < 0 || z >= TREE_WIDTH)
+				{
+					continue;
+				}
+				
+				boolean atEdgeX = (x == 0 || x == TREE_WIDTH - 1);
+				boolean atEdgeZ = (z == 0 || z == TREE_WIDTH - 1);
+				if (columnWidth <= 2 && atEdgeX && atEdgeZ)
+				{
+					continue;
+				}
+				float top = getTreeTop(look, cellX, cellZ);
+				if (columnWidth <= 2 && (atEdgeX || atEdgeZ))
+				{
+					top = Math.max(1.0f, top - CROWN_EDGE_DROP);
+				}
+				highestTop = Math.max(highestTop, top);
+			}
+		}
+		return highestTop;
 	}
 	
 }

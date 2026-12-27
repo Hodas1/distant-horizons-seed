@@ -31,6 +31,7 @@ import com.seibel.distanthorizons.common.wrappers.chunk.ChunkWrapper;
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.ChunkGenEvent;
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.DhChunkGenerator;
 import com.seibel.distanthorizons.core.config.Config;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedBuilding;
 import com.seibel.distanthorizons.core.pos.DhChunkPos;
 import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos2D;
 import com.seibel.distanthorizons.core.util.LodUtil;
@@ -102,7 +103,7 @@ public class SeedRoughDecorator
 	//============//
 	//region
 	
-	public List<SeedStructures.Building> getBuildings(int minBlockX, int minBlockZ, int columnWidth, int widthInColumns)
+	public List<SeedBuilding> getBuildings(int minBlockX, int minBlockZ, int columnWidth, int widthInColumns)
 	{
 		if (columnWidth > MAX_STRUCTURE_COLUMN_WIDTH_IN_BLOCKS
 			|| !Config.Client.SeedTerrain.farStructures.get())
@@ -119,7 +120,7 @@ public class SeedRoughDecorator
 	public void decorate(
 		int blockX, int blockZ, int columnWidth,
 		int surfaceHeight, boolean underwater, IBiomeWrapper biome,
-		List<SeedStructures.Building> buildings, Decoration decoration)
+		List<SeedBuilding> buildings, Decoration decoration)
 	{
 		decoration.clear();
 		
@@ -128,7 +129,7 @@ public class SeedRoughDecorator
 		int centerZ = blockZ + (columnWidth / 2);
 		for (int i = 0; i < buildings.size(); i++)
 		{
-			SeedStructures.Building building = buildings.get(i);
+			SeedBuilding building = buildings.get(i);
 			if (!building.containsColumn(centerX, centerZ))
 			{
 				continue;
@@ -140,8 +141,8 @@ public class SeedRoughDecorator
 				continue;
 			}
 			
-			decoration.lowerBlock = this.wrap(building.wallBlock);
-			decoration.upperBlock = this.wrap(building.roofBlock);
+			decoration.lowerBlock = building.wallBlock;
+			decoration.upperBlock = building.roofBlock;
 			decoration.lowerTop = Math.max(Math.min(building.getWallTop(surfaceHeight + levelMinY) - levelMinY, roofTop), surfaceHeight);
 			decoration.top = roofTop;
 		}
@@ -153,7 +154,7 @@ public class SeedRoughDecorator
 		
 		if (underwater
 			|| surfaceHeight <= 0
-			|| !Config.Client.SeedTerrain.farTrees.get())
+			|| !Config.Client.SeedTerrain.distantTrees.get())
 		{
 			return;
 		}

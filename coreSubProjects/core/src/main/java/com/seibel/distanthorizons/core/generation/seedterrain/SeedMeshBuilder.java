@@ -27,6 +27,7 @@ import com.seibel.distanthorizons.core.wrapperInterfaces.block.IBlockStateWrappe
 import com.seibel.distanthorizons.coreapi.util.ColorUtil;
 
 import java.util.Arrays;
+import java.util.List;
 
 /**
  * Turns {@link SeedTerrain} directly into the faces that are sent to the GPU. <br><br>
@@ -60,16 +61,21 @@ public final class SeedMeshBuilder
 	private static final int MAX_SINGLE_TREE_STEP = 8;
 	/** farther away there's no transparent water next to it */
 	private static final int MAX_WATER_BORDER_STEP = 16;
+	/** houses would be smaller than a pixel in larger columns */
+	private static final int MAX_BUILDING_STEP = 8;
 	/** steepest slope that can have trees, in blocks per block */
 	private static final float MAX_FOREST_SLOPE = 2.0f;
 	/** trees shade each other */
 	private static final float FOREST_BRIGHTNESS = 0.88f;
+	/** the top of a grass block's sides is green */
+	private static final float SIDE_DIRT_SHARE = 0.5f;
 	private static final float BORDER_BRIGHTNESS = 0.9f;
 	private static final int[] WATER_DEPTHS = { 1, 3, 6, 10, 16 };
 	
 	
 	
 	private final SeedTerrain terrain;
+	private final long pos;
 	private final LodQuadBuilder quadBuilder;
 	private final FullDataSourceV2 emptyDataSource;
 	private final int step;
@@ -99,6 +105,7 @@ public final class SeedMeshBuilder
 	private SeedMeshBuilder(SeedTerrain terrain, long pos, LodQuadBuilder quadBuilder, FullDataSourceV2 emptyDataSource)
 	{
 		this.terrain = terrain;
+		this.pos = pos;
 		this.quadBuilder = quadBuilder;
 		this.emptyDataSource = emptyDataSource;
 		int detailLevel = DhSectionPos.getDetailLevel(pos) - DhSectionPos.SECTION_MINIMUM_DETAIL_LEVEL;
@@ -138,6 +145,10 @@ public final class SeedMeshBuilder
 		this.addGround(area);
 		this.addWater();
 		this.addBorders();
+		if (this.step <= MAX_BUILDING_STEP)
+		{
+			this.addBuildings(area);
+		}
 		if (this.showTrees && this.step <= MAX_SINGLE_TREE_STEP)
 		{
 			this.addSingleTrees(area);
@@ -220,6 +231,11 @@ public final class SeedMeshBuilder
 				if (!SeedTerrain.isSnowy(look.look, topY, patch))
 				{
 					color = this.getGroundColor(area.biome[index], look, topY, slope > SeedTerrain.STEEP_SLOPE, patch);
+					if (look.hasDirtSides)
+					{
+						float sideShare = (slopeX + slopeZ) / (1.0f + slopeX + slopeZ);
+						color = mix(color, this.getColor(area.biome[index], this.terrain.dirtBlock, this.terrain.blocks.length), sideShare * SIDE_DIRT_SHARE);
+					}
 				}
 				else
 				{
@@ -457,12 +473,12 @@ public final class SeedMeshBuilder
 				
 				int treeX = SeedTrees.getTreeX(cellX, cellZ, cellWidth) - this.minBlockX;
 				int treeZ = SeedTrees.getTreeZ(cellX, cellZ, cellWidth) - this.minBlockZ;
-				if (treeX < 0 || treeZ < 0 || treeX + treeWidth > sectionWidth || treeZ + treeWidth > sectionWidth)
+				if (treeX < 0 || treeZ < 0 || treeX >= sectionWidth || treeZ >= sectionWidth)
 				{
 					continue;
 				}
-				int centerX = treeX + treeWidth / 2;
-				int centerZ = treeZ + treeWidth / 2;
+				int centerX = Math.min(sectionWidth - 1, treeX + treeWidth / 2);
+				int centerZ = Math.min(sectionWidth - 1, treeZ + treeWidth / 2);
 				int x = centerX / this.step;
 				int z = centerZ / this.step;
 				int index = x * CORNERS + z;
@@ -495,13 +511,126 @@ public final class SeedMeshBuilder
 			}
 		}
 	}
+	
+	private void addBuildings(SeedTerrain.Area area)
+	{
+		List<SeedBuilding> buildings = this.terrain.getBuildings(this.pos);
+		int sectionWidth = WIDTH * this.step;
+		for (int i = 0; i < buildings.size(); i++)
+		{
+			SeedBuilding building = buildings.get(i);
+			int x = building.minX - this.minBlockX;
+			int z = building.minZ - this.minBlockZ;
+			if (x < 0 || z < 0 || x >= sectionWidth || z >= sectionWidth)
+			{
+				// part of another section
+				continue;
+			}
+			
+			int widthX = building.maxX - building.minX + 1;
+			int widthZ = building.maxZ - building.minZ + 1;
+			int column = Math.min(WIDTH - 1, (x + widthX / 2) / this.step) * CORNERS + Math.min(WIDTH - 1, (z + widthZ / 2) / this.step);
+			int surfaceY = Math.max(SeedTerrain.WATER_TOP_Y, (int) Math.ceil(area.grid.height[column]));
+			// the terrain below the building isn't completely flat
+			int bottomY = Math.max(0, Math.min(surfaceY, building.getBottom(surfaceY)) - this.step - this.levelMinY);
+			int wallTopY = building.getWallTop(surfaceY) - this.levelMinY;
+			int topY = building.getTop(surfaceY) - this.levelMinY;
+			if (wallTopY <= bottomY)
+			{
+				continue;
+			}
+			
+			int biome = area.biome[column];
+			int wallColor = ColorUtil.setAlpha(this.terrain.levelWrapper.getBlockColor(this.centerPos, this.terrain.biomes[biome], this.emptyDataSource, building.wallBlock), 255);
+			int roofColor = ColorUtil.setAlpha(this.terrain.levelWrapper.getBlockColor(this.centerPos, this.terrain.biomes[biome], this.emptyDataSource, building.roofBlock), 255);
+			this.addWalls(x, bottomY, z, widthX, widthZ, wallTopY - bottomY, wallColor);
+			this.addRoof(building, x, z, widthX, widthZ, wallTopY, topY, wallColor, roofColor);
+		}
+	}
+	private void addRoof(SeedBuilding building, int x, int z, int widthX, int widthZ, int wallTopY, int topY, int wallColor, int roofColor)
+	{
+		int unitsPerBlock = UNITS_PER_BLOCK / this.heightUnit;
+		int height = Math.min(topY - wallTopY, MAX_DROP / unitsPerBlock);
+		if (building.roof == SeedBuilding.ERoof.FLAT || height <= 0)
+		{
+			this.quadBuilder.addSlopedQuad(EDhDirection.UP, x, topY, z, widthX, widthZ, 0, this.heightUnit, roofColor, MAX_LIGHT);
+			this.addWalls(x, wallTopY, z, widthX, widthZ, topY - wallTopY, roofColor);
+			return;
+		}
+		
+		// split into 4 parts, one for each corner
+		boolean gable = (building.roof == SeedBuilding.ERoof.GABLE);
+		boolean ridgeAlongX = building.isLongerInX();
+		int drop = height * unitsPerBlock;
+		int halfX = widthX / 2;
+		int halfZ = widthZ / 2;
+		for (int partX = 0; partX <= 1; partX++)
+		{
+			for (int partZ = 0; partZ <= 1; partZ++)
+			{
+				int drops = 0;
+				for (int corner = 0; corner < 4; corner++)
+				{
+					// same order as in addTopFace
+					boolean atEdgeX = ((corner >= 2 ? 1 : 0) == partX);
+					boolean atEdgeZ = ((corner == 1 || corner == 2 ? 1 : 0) == partZ);
+					boolean isLow = gable ? (ridgeAlongX ? atEdgeZ : atEdgeX) : (atEdgeX || atEdgeZ);
+					drops |= packDrop(isLow ? drop : 0, corner);
+				}
+				
+				float slopeX = (gable && ridgeAlongX) ? 0.0f : height / (float) halfX;
+				float slopeZ = (gable && !ridgeAlongX) ? 0.0f : height / (float) halfZ;
+				this.quadBuilder.addSlopedQuad(
+					EDhDirection.UP,
+					x + partX * halfX, wallTopY + height, z + partZ * halfZ,
+					(partX == 0) ? halfX : widthX - halfX, (partZ == 0) ? halfZ : widthZ - halfZ,
+					drops, this.heightUnit,
+					multiply(roofColor, this.getSlopeBrightness(slopeX, slopeZ)), MAX_LIGHT);
+			}
+		}
+		
+		if (gable)
+		{
+			// the triangles below the ridge
+			for (int part = 0; part <= 1; part++)
+			{
+				boolean firstIsLow = (part == 0);
+				if (ridgeAlongX)
+				{
+					int partWidth = firstIsLow ? halfZ : widthZ - halfZ;
+					int partZ = z + part * halfZ;
+					this.addSide(EDhDirection.WEST, x, wallTopY, partZ, partWidth, height, packDrop(drop, firstIsLow ? 3 : 2), wallColor);
+					this.addSide(EDhDirection.EAST, x + widthX, wallTopY, partZ, partWidth, height, packDrop(drop, firstIsLow ? 0 : 1), wallColor);
+				}
+				else
+				{
+					int partWidth = firstIsLow ? halfX : widthX - halfX;
+					int partX = x + part * halfX;
+					this.addSide(EDhDirection.NORTH, partX, wallTopY, z, partWidth, height, packDrop(drop, firstIsLow ? 1 : 2), wallColor);
+					this.addSide(EDhDirection.SOUTH, partX, wallTopY, z + widthZ, partWidth, height, packDrop(drop, firstIsLow ? 2 : 1), wallColor);
+				}
+			}
+		}
+	}
+	
 	private void addBox(int x, int y, int z, int width, int height, int color)
 	{
 		this.quadBuilder.addSlopedQuad(EDhDirection.UP, x, y + height, z, width, width, 0, this.heightUnit, color, MAX_LIGHT);
-		this.quadBuilder.addSlopedQuad(EDhDirection.WEST, x, y, z, width, height, 0, this.heightUnit, multiply(color, this.quadBuilder.getShade(EDhDirection.WEST)), MAX_LIGHT);
-		this.quadBuilder.addSlopedQuad(EDhDirection.EAST, x + width, y, z, width, height, 0, this.heightUnit, multiply(color, this.quadBuilder.getShade(EDhDirection.EAST)), MAX_LIGHT);
-		this.quadBuilder.addSlopedQuad(EDhDirection.NORTH, x, y, z, width, height, 0, this.heightUnit, multiply(color, this.quadBuilder.getShade(EDhDirection.NORTH)), MAX_LIGHT);
-		this.quadBuilder.addSlopedQuad(EDhDirection.SOUTH, x, y, z + width, width, height, 0, this.heightUnit, multiply(color, this.quadBuilder.getShade(EDhDirection.SOUTH)), MAX_LIGHT);
+		this.addWalls(x, y, z, width, width, height, color);
+	}
+	private void addWalls(int x, int y, int z, int widthX, int widthZ, int height, int color)
+	{
+		this.addSide(EDhDirection.WEST, x, y, z, widthZ, height, 0, color);
+		this.addSide(EDhDirection.EAST, x + widthX, y, z, widthZ, height, 0, color);
+		this.addSide(EDhDirection.NORTH, x, y, z, widthX, height, 0, color);
+		this.addSide(EDhDirection.SOUTH, x, y, z + widthZ, widthX, height, 0, color);
+	}
+	private void addSide(EDhDirection direction, int x, int y, int z, int width, int height, int drops, int color)
+	{
+		this.quadBuilder.addSlopedQuad(
+			direction, x, y, z, width, height, 
+			drops, this.heightUnit, 
+			multiply(color, this.quadBuilder.getShade(direction)), MAX_LIGHT);
 	}
 	
 	//endregion

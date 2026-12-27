@@ -28,6 +28,7 @@ import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.enums.MinecraftTextFormat;
 import com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataSourceProviderV2;
 import com.seibel.distanthorizons.core.file.fullDatafile.RemoteFullDataSourceProvider;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrain;
 import com.seibel.distanthorizons.core.file.structure.ISaveStructure;
 import com.seibel.distanthorizons.core.generation.SeedWorldGenerator;
 import com.seibel.distanthorizons.core.generation.queues.RemoteWorldRetrievalQueue;
@@ -194,6 +195,11 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 			this.remoteDataSourceProvider.setSeedTerrain(this.seedWorldProvider.createSeedTerrain(this.levelWrapper));
 		}
 		this.clientside = new ClientLevelModule(this);
+		SeedTerrain seedTerrain = this.remoteDataSourceProvider.getSeedTerrain();
+		if (seedTerrain != null)
+		{
+			seedTerrain.setBuildingListener(this.clientside::reloadPos);
+		}
 		this.sessionConfigListener = this.networkState != null
 			? this.networkState.addSessionConfigListener(this.clientside::onGeneratorPlanChanged)
 			: null;
@@ -536,6 +542,11 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 		
 		this.levelWrapper.setDhLevel(null);
 		this.clientside.close();
+		SeedTerrain seedTerrain = this.remoteDataSourceProvider.getSeedTerrain();
+		if (seedTerrain != null)
+		{
+			seedTerrain.close();
+		}
 		super.close();
 		this.remoteDataSourceProvider.close();
 		LOGGER.info("Closed [" + DhClientLevel.class.getSimpleName() + "] for [" + this.levelWrapper + "]");
