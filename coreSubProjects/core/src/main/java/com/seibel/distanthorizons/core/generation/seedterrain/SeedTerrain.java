@@ -428,6 +428,11 @@ public final class SeedTerrain
 				}
 				if (treeTopY > treeBottomY)
 				{
+					if (isSnowy(look.look, treeTopY, patch) && treeTopY - treeBottomY > 1)
+					{
+						this.addDataPoint(dataSource, column, idByBlockAndBiome, biome, snow, -2, treeTopY - 1, treeTopY, LodUtil.MAX_MC_LIGHT);
+						treeTopY--;
+					}
 					int leaves = look.leaves.pick(random(blockX, blockZ, 3));
 					this.addDataPoint(dataSource, column, idByBlockAndBiome, biome, null, leaves, treeBottomY, treeTopY, LodUtil.MAX_MC_LIGHT);
 					this.addDataPoint(dataSource, column, idByBlockAndBiome, biome, air, -1, surfaceY, treeBottomY, LodUtil.MAX_MC_LIGHT - 2);

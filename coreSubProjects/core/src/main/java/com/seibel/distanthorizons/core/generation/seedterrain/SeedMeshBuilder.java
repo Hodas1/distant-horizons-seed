@@ -59,6 +59,8 @@ public final class SeedMeshBuilder
 	private static final int MIN_AVERAGE_COLOR_STEP = 16;
 	/** single trees are too small to be seen in larger columns */
 	private static final int MAX_SINGLE_TREE_STEP = 8;
+	/** how much ground is hidden by a distant tree, compared to the ground below it */
+	private static final float HIDDEN_BY_TREE = 6.0f;
 	/** farther away there's no transparent water next to it */
 	private static final int MAX_WATER_BORDER_STEP = 16;
 	/** houses would be smaller than a pixel in larger columns */
@@ -248,8 +250,9 @@ public final class SeedMeshBuilder
 				{
 					if (look.look.treeShare < SeedTrees.DENSE_SHARE)
 					{
-						// too small to be seen on their own but they still change the color
-						forest = (this.step > MAX_SINGLE_TREE_STEP) ? Math.min(1.0f, look.look.treeShare * 2.0f) : 0.0f;
+						// Too small to be seen on their own but they still change the color.
+						// Seen from the side each tree also hides the ground behind it, not only the ground below it. 
+						forest = (this.step > MAX_SINGLE_TREE_STEP) ? 1.0f - (float) Math.pow(1.0f - look.look.treeShare, HIDDEN_BY_TREE) : 0.0f;
 					}
 					if (forest > 0.0f)
 					{
@@ -503,11 +506,14 @@ public final class SeedMeshBuilder
 				int blockCount = this.terrain.blocks.length;
 				int leaves = look.leaves.pick(SeedTerrain.random(cellX, cellZ, 3));
 				int color = this.getColor(biome, leaves, blockCount);
+				int topColor = color;
 				if (SeedTerrain.isSnowy(look.look, (int) ground, 0.5f))
 				{
-					color = mix(color, SNOW_COLOR, 0.35f);
+					// there's only snow on top of the leaves
+					topColor = mix(color, SNOW_COLOR, 0.85f);
+					color = mix(color, SNOW_COLOR, 0.15f);
 				}
-				this.addBox(treeX, bottomY, treeZ, treeWidth, Math.max(1, topY - bottomY), color);
+				this.addBox(treeX, bottomY, treeZ, treeWidth, Math.max(1, topY - bottomY), color, topColor);
 			}
 		}
 	}
@@ -613,9 +619,9 @@ public final class SeedMeshBuilder
 		}
 	}
 	
-	private void addBox(int x, int y, int z, int width, int height, int color)
+	private void addBox(int x, int y, int z, int width, int height, int color, int topColor)
 	{
-		this.quadBuilder.addSlopedQuad(EDhDirection.UP, x, y + height, z, width, width, 0, this.heightUnit, color, MAX_LIGHT);
+		this.quadBuilder.addSlopedQuad(EDhDirection.UP, x, y + height, z, width, width, 0, this.heightUnit, topColor, MAX_LIGHT);
 		this.addWalls(x, y, z, width, width, height, color);
 	}
 	private void addWalls(int x, int y, int z, int widthX, int widthZ, int height, int color)
@@ -722,7 +728,7 @@ public final class SeedMeshBuilder
 		{
 			color = this.getAverageColor(biome, look.leaves, topY, patch);
 		}
-		return SeedTerrain.isSnowy(look.look, topY, patch) ? mix(color, SNOW_COLOR, 0.35f) : ColorUtil.setAlpha(color, 255);
+		return SeedTerrain.isSnowy(look.look, topY, patch) ? mix(color, SNOW_COLOR, 0.55f) : ColorUtil.setAlpha(color, 255);
 	}
 	
 	/** Includes the ground below it, so the water doesn't have to be transparent. */
