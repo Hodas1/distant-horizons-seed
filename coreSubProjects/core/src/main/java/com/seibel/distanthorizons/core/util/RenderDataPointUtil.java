@@ -213,6 +213,7 @@ public class RenderDataPointUtil
 	public static short getBlue(long dataPoint) { return (short) ((dataPoint >>> BLUE_SHIFT) & BLUE_MASK); }
 	
 	public static byte getLightSky(long dataPoint) { return (byte) ((dataPoint >>> SKY_LIGHT_SHIFT) & SKY_LIGHT_MASK); }
+	public static long setLightSky(long dataPoint, int skyLight) { return (dataPoint & ~(SKY_LIGHT_MASK << SKY_LIGHT_SHIFT)) | ((skyLight & SKY_LIGHT_MASK) << SKY_LIGHT_SHIFT); }
 	public static byte getLightBlock(long dataPoint) { return (byte) ((dataPoint >>> BLOCK_LIGHT_SHIFT) & BLOCK_LIGHT_MASK); }
 	
 	public static byte getBlockMaterialId(long dataPoint) { return (byte) ((dataPoint >>> IRIS_BLOCK_MATERIAL_ID_SHIFT) & IRIS_BLOCK_MATERIAL_ID_MASK); }

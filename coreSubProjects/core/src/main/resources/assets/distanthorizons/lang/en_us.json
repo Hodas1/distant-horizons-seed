@@ -203,7 +203,7 @@
   "distanthorizons.config.client.advanced.graphics.quality.keepVisibleLayers":
     "Detailed Buildings",
   "distanthorizons.config.client.advanced.graphics.quality.keepVisibleLayers.@tooltip":
-    "Keeps every floor and overhang that can be seen from the outside,\neven if there are more than the vertical quality allows.\nLayers that can't be seen are joined, so terrain doesn't get slower to render.\n\nWithout this buildings with many floors turn into solid blocks.",
+    "Keeps every floor and overhang that can be seen from the outside,\neven if there are more than the vertical quality allows.\nLayers that can't be seen are joined, so terrain doesn't get slower to render.\nBuildings with many floors also get a little light if they're completely dark.\n\nWithout this buildings with many floors turn into solid blocks.",
   "distanthorizons.config.client.advanced.graphics.quality.useCameraPositionForQualityDropOff":
     "Use Camera Pos for Quality Drop-Off",
   "distanthorizons.config.client.advanced.graphics.quality.useCameraPositionForQualityDropOff.@tooltip":

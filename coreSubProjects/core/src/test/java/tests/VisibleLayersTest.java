@@ -173,6 +173,19 @@ public class VisibleLayersTest
 	}
 	
 	@Test
+	public void onlyBuildingsGetLight()
+	{
+		VisibleLayers layers = create(WIDTH, WIDTH, (x, z) -> makeDark(isInTower(x, z) ? createTower(30) : list(point(300, 299, ROOF), point(GROUND_Y, 0, STONE))));
+		layers.joinHiddenLayers((byte) 0, 96);
+		
+		int towerLight = RenderDataPointUtil.getLightSky(getColumn(layers, 30, 30).get(5));
+		Assert.assertTrue(towerLight > 0 && towerLight < 10);
+		// the sides of the building use the light of the column next to it
+		Assert.assertEquals(towerLight, RenderDataPointUtil.getLightSky(getColumn(layers, 25, 30).get(1)));
+		Assert.assertEquals(0, RenderDataPointUtil.getLightSky(getColumn(layers, 20, 30).get(1)));
+	}
+	
+	@Test
 	public void emptyColumnsStayEmpty()
 	{
 		VisibleLayers layers = create(WIDTH, WIDTH, (x, z) -> (x == 5) ? createTower(5) : Collections.emptyList());
@@ -210,6 +223,16 @@ public class VisibleLayersTest
 			column.add(point(y, y - 4, 0xFF000000 | (y * 1000)));
 		}
 		return column;
+	}
+	
+	private static List<Long> makeDark(List<Long> column)
+	{
+		List<Long> darkColumn = new ArrayList<>();
+		for (long point : column)
+		{
+			darkColumn.add(RenderDataPointUtil.setLightSky(point, 0));
+		}
+		return darkColumn;
 	}
 	
 	private static long point(int maxY, int minY, int color) { return RenderDataPointUtil.createDataPoint(maxY, minY, color, 15, 0, 1); }

@@ -400,6 +400,8 @@ public class Config
 							+ "even if there are more than the vertical quality allows. \n"
 							+ "Layers that can't be seen are joined, so terrain doesn't get slower to render. \n"
 							+ "\n"
+							+ "Buildings with many floors also get a little light if they're completely dark. \n"
+							+ "\n"
 							+ "Without this buildings with many floors turn into solid blocks.")
 						.addListener(ReloadLodsConfigEventHandler.DELAYED_INSTANCE)
 						.build();

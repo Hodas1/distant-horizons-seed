@@ -44,8 +44,15 @@ public class VisibleLayers
 	private static final int MIN_VISIBLE_DEPTH_IN_COLUMNS = 8;
 	/** the neighbor section's ground is assumed to be this much lower */
 	private static final int VISIBLE_BLOCKS_AT_BORDER = 16;
-	/** columns with fewer gaps are natural terrain */
+	/** columns with fewer open gaps are natural terrain */
 	private static final int MIN_GAPS_OF_LAYERED_BUILDINGS = 4;
+	/** 
+	 * Dark farms are completely black from the outside, their floors wouldn't be visible without a bit of light. <br>
+	 * This is sky light, so it's darker at night.
+	 */
+	private static final int MIN_SKY_LIGHT_OF_LAYERED_BUILDINGS = 8;
+	/** openings of this height could be next to a building in the neighbor section */
+	private static final int MIN_OPENING_HEIGHT_AT_EDGE = 8;
 	private static final int SKY_Y = Short.MAX_VALUE;
 	
 	private static final ThreadLocal<VisibleLayers> INSTANCE_BY_THREAD = ThreadLocal.withInitial(VisibleLayers::new);
@@ -67,6 +74,8 @@ public class VisibleLayers
 	/** how many points each column has after joining, they stay at the column's start */
 	private int[] counts = new int[64 * 64];
 	private long[] voidPoints = new long[64 * 64];
+	/** columns that are part of a building with many floors */
+	private boolean[] layered = new boolean[64 * 64];
 	
 	/**
 	 * Each column's gaps and points are numbered from the top down, starting with the sky: <br>
@@ -109,6 +118,7 @@ public class VisibleLayers
 		{
 			this.counts = Arrays.copyOf(this.counts, this.columnCount * 2);
 			this.voidPoints = Arrays.copyOf(this.voidPoints, this.columnCount * 2);
+			this.layered = new boolean[this.columnCount * 2];
 			this.starts = Arrays.copyOf(this.starts, (this.columnCount * 2) + 1);
 		}
 		
@@ -175,6 +185,7 @@ public class VisibleLayers
 	public void joinHiddenLayers(byte dataDetailLevel, int maxLayerCount)
 	{
 		this.findVisibleLayers(Math.max(MIN_VISIBLE_DEPTH_IN_COLUMNS, MAX_VISIBLE_DEPTH_IN_BLOCKS >> dataDetailLevel));
+		this.lightLayeredBuildings();
 		
 		for (int column = 0; column < this.columnCount; column++)
 		{
@@ -182,6 +193,74 @@ public class VisibleLayers
 			if (this.counts[column] > maxLayerCount)
 			{
 				this.joinThinLayersInColumn(column, maxLayerCount);
+			}
+		}
+	}
+	
+	/** Includes the columns next to a building since they light its sides */
+	private void lightLayeredBuildings()
+	{
+		// only one row of the neighbor section is loaded, the building next to it isn't known
+		boolean isEdge = this.sizeX == 1 || this.sizeZ == 1;
+		boolean anyLayered = false;
+		for (int column = 0; column < this.columnCount; column++)
+		{
+			this.layered[column] = this.isLayered(column, isEdge);
+			anyLayered |= this.layered[column];
+		}
+		if (!anyLayered)
+		{
+			return;
+		}
+		
+		for (int column = 0; column < this.columnCount; column++)
+		{
+			int x = column / this.sizeZ;
+			int z = column % this.sizeZ;
+			if (this.layered[column]
+				|| (x > 0 && this.layered[column - this.sizeZ])
+				|| (x < this.sizeX - 1 && this.layered[column + this.sizeZ])
+				|| (z > 0 && this.layered[column - 1])
+				|| (z < this.sizeZ - 1 && this.layered[column + 1]))
+			{
+				this.lightVisibleLayers(column);
+			}
+		}
+	}
+	
+	private boolean isLayered(int column, boolean isEdge)
+	{
+		int firstNode = getFirstNode(column, this.starts[column]);
+		int openGapCount = 0;
+		// the sky and the void aren't gaps
+		for (int nodeInColumn = 2; nodeInColumn < this.counts[column] * 2; nodeInColumn += 2)
+		{
+			if (this.distances[firstNode + nodeInColumn] == 0)
+			{
+				continue;
+			}
+			
+			openGapCount++;
+			if (openGapCount >= MIN_GAPS_OF_LAYERED_BUILDINGS
+				|| (isEdge && this.getNodeMaxY(column, nodeInColumn) - this.getNodeMinY(column, nodeInColumn) >= MIN_OPENING_HEIGHT_AT_EDGE))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+	
+	private void lightVisibleLayers(int column)
+	{
+		int start = this.starts[column];
+		int firstNode = getFirstNode(column, start);
+		for (int index = 0; index < this.counts[column]; index++)
+		{
+			long point = this.points[start + index];
+			if (this.distances[firstNode + (index * 2) + 1] != 0
+				&& RenderDataPointUtil.getLightSky(point) < MIN_SKY_LIGHT_OF_LAYERED_BUILDINGS)
+			{
+				this.points[start + index] = RenderDataPointUtil.setLightSky(point, MIN_SKY_LIGHT_OF_LAYERED_BUILDINGS);
 			}
 		}
 	}
