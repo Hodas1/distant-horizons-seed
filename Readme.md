@@ -48,6 +48,18 @@ Flying at about 39 blocks per second (elytra with rockets), without an FPS limit
 
 This uses about 1.5 to 2 times as much CPU while flying. Below the FPS limit generation still pauses.
 
+In the Nether for about 45 seconds:
+
+| | Previous version | This version |
+|---|---|---|
+| Average FPS at a lava lake | 551 | 316 |
+| Average FPS in a crimson forest | 391 | 368 |
+| Disk space | 8.2 MB, almost only flat placeholders | 4.5 MB |
+
+It's slower because there is terrain to draw now, before you saw gray walls.
+
+A mob farm with 22 floors ran at 190 instead of 193 FPS from 220 blocks away, and at 178 instead of 182 FPS from 550 blocks away, with **Detailed Buildings** on instead of off.
+
 These are single runs on one computer, yours will be different.
 
 ### Known limits
