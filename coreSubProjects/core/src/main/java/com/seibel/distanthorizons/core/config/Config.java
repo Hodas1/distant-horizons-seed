@@ -393,6 +393,17 @@ public class Config
 						.addListener(ReloadLodsConfigEventHandler.DELAYED_INSTANCE)
 						.build();
 					
+					public static ConfigEntry<Boolean> keepVisibleLayers = new ConfigEntry.Builder<Boolean>()
+						.set(true)
+						.comment(""
+							+ "Keeps every floor and overhang that can be seen from the outside, \n"
+							+ "even if there are more than the vertical quality allows. \n"
+							+ "Layers that can't be seen are joined, so terrain doesn't get slower to render. \n"
+							+ "\n"
+							+ "Without this buildings with many floors turn into solid blocks.")
+						.addListener(ReloadLodsConfigEventHandler.DELAYED_INSTANCE)
+						.build();
+					
 					public static ConfigUISpacer cameraZoomSpacer = new ConfigUISpacer.Builder().build();
 					
 					public static ConfigEntry<Boolean> useCameraPositionForQualityDropOff = new ConfigEntry.Builder<Boolean>()

@@ -20,6 +20,7 @@
 package com.seibel.distanthorizons.core.dataObjects.transformers;
 
 import com.seibel.distanthorizons.api.enums.config.EDhApiBlocksToAvoid;
+import com.seibel.distanthorizons.api.enums.config.EDhApiVerticalQuality;
 import com.seibel.distanthorizons.api.enums.rendering.EDhApiBlockMaterial;
 import com.seibel.distanthorizons.api.enums.worldGeneration.EDhApiWorldGenerationStep;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.AbstractDhApiRenderDefinition;
@@ -36,6 +37,7 @@ import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPosMutable;
 import com.seibel.distanthorizons.core.util.objects.pooling.PhantomArrayList.PhantomArrayListCheckout;
 import com.seibel.distanthorizons.core.util.objects.pooling.PhantomArrayList.PhantomArrayListPool;
 import com.seibel.distanthorizons.core.pos.DhSectionPos;
+import com.seibel.distanthorizons.core.sql.dto.util.FullDataMinMaxPosUtil;
 import com.seibel.distanthorizons.core.util.*;
 import com.seibel.distanthorizons.core.wrapperInterfaces.IWrapperFactory;
 import com.seibel.distanthorizons.core.wrapperInterfaces.block.IBlockStateWrapper;
@@ -43,6 +45,7 @@ import com.seibel.distanthorizons.core.wrapperInterfaces.world.IBiomeWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
 import com.seibel.distanthorizons.coreapi.util.BitShiftUtil;
 import com.seibel.distanthorizons.coreapi.util.ColorUtil;
+import com.seibel.distanthorizons.coreapi.util.MathUtil;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import com.seibel.distanthorizons.core.logging.DhLogger;
@@ -122,16 +125,23 @@ public class FullDataToRenderDataTransformer
 		final long pos = fullDataSource.getPos();
 		final byte dataDetail = fullDataSource.getDataDetailLevel();
 		
-		final int maxVertSliceCount = Config.Client.Advanced.Graphics.Quality.verticalQuality.get().calculateMaxNumberOfVerticalSlicesAtDetailLevel(fullDataSource.getDataDetailLevel());
+		final EDhApiVerticalQuality verticalQuality = Config.Client.Advanced.Graphics.Quality.verticalQuality.get();
+		final int maxVertSliceCount = verticalQuality.calculateMaxNumberOfVerticalSlicesAtDetailLevel(dataDetail);
+		if (fullDataSource.isEmpty)
+		{
+			return ColumnRenderSource.createEmpty(pos, maxVertSliceCount, levelWrapper.getMinHeight(), renderDefinition, adjDirection);
+		}
+		
+		// a height map only has one layer
+		if (Config.Client.Advanced.Graphics.Quality.keepVisibleLayers.get()
+			&& verticalQuality != EDhApiVerticalQuality.HEIGHT_MAP)
+		{
+			return transformVisibleLayers(levelWrapper, renderDefinition, fullDataSource, adjDirection, maxVertSliceCount);
+		}
 		
 		
 		
 		final ColumnRenderSource columnSource = ColumnRenderSource.createEmpty(pos, maxVertSliceCount, levelWrapper.getMinHeight(), renderDefinition, adjDirection);
-		if (fullDataSource.isEmpty)
-		{
-			return columnSource;
-		}
-		
 		columnSource.markNotEmpty();
 		int baseX = DhSectionPos.getMinCornerBlockX(pos);
 		int baseZ = DhSectionPos.getMinCornerBlockZ(pos);
@@ -149,8 +159,7 @@ public class FullDataToRenderDataTransformer
 					columnSource.populateColumnView(columnArrayView, x, z);
 					LongArrayList dataColumn = fullDataSource.getColumnAtRelPos(x, z);
 					
-					// old LODs stretched models down, they're read as surface until regenerated
-					if (fullDataSource.columnGenerationSteps.getByte(FullDataSourceV2.relativePosToIndex(x, z)) < EDhApiWorldGenerationStep.FEATURES.value)
+					if (hasStretchedModels(fullDataSource, x, z))
 					{
 						columnSource.disableModelsInColumn(x, z);
 					}
@@ -168,6 +177,169 @@ public class FullDataToRenderDataTransformer
 		}
 		
 		return columnSource;
+	}
+	
+	/** old LODs stretched models down, they're read as surface until regenerated */
+	private static boolean hasStretchedModels(FullDataSourceV2 fullDataSource, int relX, int relZ)
+	{ return fullDataSource.columnGenerationSteps.getByte(FullDataSourceV2.relativePosToIndex(relX, relZ)) < EDhApiWorldGenerationStep.FEATURES.value; }
+	
+	/**
+	 * Converts every column first so the layers that can be seen are known,
+	 * then only as many layers as needed are stored.
+	 *
+	 * @param minLayerLimit what the vertical quality setting allows
+	 */
+	private static ColumnRenderSource transformVisibleLayers(
+		IClientLevelWrapper levelWrapper, AbstractDhApiRenderDefinition renderDefinition, FullDataSourceV2 fullDataSource,
+		@Nullable EDhDirection adjDirection, int minLayerLimit)
+	{
+		final long pos = fullDataSource.getPos();
+		final byte dataDetail = fullDataSource.getDataDetailLevel();
+		final int baseX = DhSectionPos.getMinCornerBlockX(pos);
+		final int baseZ = DhSectionPos.getMinCornerBlockZ(pos);
+		final boolean modelsInThisSection = BlockRenderRegistry.modelsDrawnAtDetailLevel(dataDetail, renderDefinition);
+		
+		// neighbors only need their edge
+		int minX = 0;
+		int maxX = ColumnRenderSource.WIDTH;
+		int minZ = 0;
+		int maxZ = ColumnRenderSource.WIDTH;
+		if (adjDirection != null)
+		{
+			long encodedMinMaxPos = FullDataMinMaxPosUtil.getEncodedMinMaxPos(adjDirection);
+			minX = FullDataMinMaxPosUtil.getAdjMinX(encodedMinMaxPos);
+			maxX = FullDataMinMaxPosUtil.getAdjMaxX(encodedMinMaxPos);
+			minZ = FullDataMinMaxPosUtil.getAdjMinZ(encodedMinMaxPos);
+			maxZ = FullDataMinMaxPosUtil.getAdjMaxZ(encodedMinMaxPos);
+		}
+		
+		VisibleLayers layers = VisibleLayers.getForThread();
+		layers.begin(maxX - minX, maxZ - minZ);
+		
+		try(PhantomArrayListCheckout phantomCheckout = ARRAY_LIST_POOL.checkoutLongArrays(2);
+			ColumnRenderView columnView = ColumnRenderView.getPooled();
+			RenderDataPointReducingList reducingList = new RenderDataPointReducingList())
+		{
+			//=====================//
+			// convert each column //
+			//=====================//
+			
+			DhBlockPosMutable mutableBlockPos = new DhBlockPosMutable();
+			for (int x = minX; x < maxX; x++)
+			{
+				for (int z = minZ; z < maxZ; z++)
+				{
+					LongArrayList dataColumn = fullDataSource.getColumnAtRelPos(x, z);
+					if (dataColumn == null || dataColumn.isEmpty())
+					{
+						layers.addColumn(RenderDataPointUtil.EMPTY_DATA);
+						continue;
+					}
+					
+					boolean modelsInThisColumn = modelsInThisSection && !hasStretchedModels(fullDataSource, x, z);
+					int length = dataColumn.size();
+					columnView.populate(
+						phantomCheckout.getLongArray(0, length), phantomCheckout.getLongArray(1, 1),
+						length, 0, 0, length);
+					setRenderColumnView(
+						levelWrapper, modelsInThisColumn, fullDataSource,
+						// bit shift is to account for LODs with a detail level greater than 0 so the block pos is correct
+						baseX + BitShiftUtil.pow(x, dataDetail), baseZ + BitShiftUtil.pow(z, dataDetail),
+						columnView, dataColumn, mutableBlockPos);
+					
+					layers.addColumn(columnView.getVoid());
+					for (int i = 0; i < length; i++)
+					{
+						long point = columnView.get(i);
+						if (!RenderDataPointUtil.doesDataPointExist(point)
+							|| RenderDataPointUtil.hasZeroHeight(point))
+						{
+							break;
+						}
+						layers.addPoint(point, modelsInThisColumn && isModelPoint(fullDataSource, dataColumn, point));
+					}
+				}
+			}
+			
+			
+			
+			//=========================//
+			// store the needed layers //
+			//=========================//
+			
+			int layerLimit = VisibleLayers.getMaxLayerCount(dataDetail, minLayerLimit);
+			layers.joinHiddenLayers(dataDetail, layerLimit);
+			
+			int maxLayerCount = MathUtil.clamp(1, layers.getMaxLayerCount(), layerLimit);
+			ColumnRenderSource columnSource = ColumnRenderSource.createEmpty(pos, maxLayerCount, levelWrapper.getMinHeight(), renderDefinition, adjDirection);
+			columnSource.markNotEmpty();
+			
+			int column = 0;
+			for (int x = minX; x < maxX; x++)
+			{
+				for (int z = minZ; z < maxZ; z++, column++)
+				{
+					if (hasStretchedModels(fullDataSource, x, z))
+					{
+						columnSource.disableModelsInColumn(x, z);
+					}
+					
+					int layerCount = layers.getLayerCount(column);
+					if (layerCount == 0)
+					{
+						continue;
+					}
+					
+					columnSource.populateColumnView(columnView, x, z);
+					if (layerCount <= maxLayerCount)
+					{
+						for (int i = 0; i < layerCount; i++)
+						{
+							columnView.set(i, layers.getPoint(column, i));
+						}
+					}
+					else
+					{
+						reduceLayers(layers, column, columnView, phantomCheckout, reducingList);
+					}
+					columnView.setVoid(layers.getVoidPoint(column));
+					
+					boolean modelsInThisColumn = modelsInThisSection && columnSource.columnDrawsModels(x, z);
+					applyTopBlockData(levelWrapper, renderDefinition, modelsInThisColumn, fullDataSource, columnView, fullDataSource.getColumnAtRelPos(x, z), columnSource, x, z);
+				}
+			}
+			return columnSource;
+		}
+	}
+	
+	private static void reduceLayers(
+		VisibleLayers layers, int column, ColumnRenderView output, 
+		PhantomArrayListCheckout phantomCheckout, RenderDataPointReducingList reducingList)
+	{
+		int layerCount = layers.getLayerCount(column);
+		LongOpenHashSet modelPoints = new LongOpenHashSet();
+		try (ColumnRenderView allLayers = ColumnRenderView.getPooled())
+		{
+			allLayers.populate(
+				phantomCheckout.getLongArray(0, layerCount), phantomCheckout.getLongArray(1, 1),
+				layerCount, 0, 0, layerCount);
+			for (int i = 0; i < layerCount; i++)
+			{
+				long point = layers.getPoint(column, i);
+				allLayers.set(i, point);
+				if (layers.isModel(column, i))
+				{
+					modelPoints.add(point);
+				}
+			}
+			output.changeVerticalSizeFrom(allLayers, reducingList, modelPoints::contains);
+		}
+	}
+	
+	private static boolean isModelPoint(FullDataSourceV2 fullDataSource, LongArrayList fullDataColumn, long renderData)
+	{
+		IBlockStateWrapper block = getBlockAtY(fullDataSource, fullDataColumn, RenderDataPointUtil.getYMax(renderData) - 1);
+		return block != null && BlockRenderRegistry.usesModel(block);
 	}
 	
 	/** The full data block at the given height */
@@ -287,11 +459,7 @@ public class FullDataToRenderDataTransformer
 			LongPredicate pointIsModel = (renderData) -> false;
 			if (modelsInThisColumn)
 			{
-				pointIsModel = (renderData) ->
-				{
-					IBlockStateWrapper block = getBlockAtY(fullDataSource, fullDataColumn, RenderDataPointUtil.getYMax(renderData) - 1);
-					return block != null && BlockRenderRegistry.usesModel(block);
-				};
+				pointIsModel = (renderData) -> isModelPoint(fullDataSource, fullDataColumn, renderData);
 			}
 			columnArrayView.changeVerticalSizeFrom(tempExpandingColumnView, reducingList, pointIsModel);
 		}

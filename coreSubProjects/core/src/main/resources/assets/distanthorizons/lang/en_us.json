@@ -200,6 +200,10 @@
     "Vertical Quality",
   "distanthorizons.config.client.advanced.graphics.quality.verticalQuality.@tooltip":
     "How well LODs represent overhangs, caves, cliffsides, etc.\n\nHigher options will increase memory and GPU usage.",
+  "distanthorizons.config.client.advanced.graphics.quality.keepVisibleLayers":
+    "Detailed Buildings",
+  "distanthorizons.config.client.advanced.graphics.quality.keepVisibleLayers.@tooltip":
+    "Keeps every floor and overhang that can be seen from the outside,\neven if there are more than the vertical quality allows.\nLayers that can't be seen are joined, so terrain doesn't get slower to render.\n\nWithout this buildings with many floors turn into solid blocks.",
   "distanthorizons.config.client.advanced.graphics.quality.useCameraPositionForQualityDropOff":
     "Use Camera Pos for Quality Drop-Off",
   "distanthorizons.config.client.advanced.graphics.quality.useCameraPositionForQualityDropOff.@tooltip":
