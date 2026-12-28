@@ -2,6 +2,10 @@
 
 An unofficial, modified build of [Distant Horizons](https://gitlab.com/distant-horizons-team/distant-horizons) that shows terrain you haven't explored yet on multiplayer servers, by calculating it on your own computer from the world seed.
 
+![Badlands, a savanna and a desert coast with terrain up to the horizon](images/badlands.jpg)
+
+*The server only sends chunks up to 8 chunks away here. The rest of the horizon was calculated from the seed.*
+
 > **Made with AI.** All changes in this repository compared to the original mod were written by AI (Claude, using Claude Code), based on requests from the repository owner.
 > The original Distant Horizons mod was made by James Seibel and the Distant Horizons team, not by AI as part of this project.
 
@@ -24,6 +28,22 @@ This project isn't affiliated with or supported by the Distant Horizons team. Pl
 - **FPS limits.** Generation pauses below 70 FPS while moving, 40 while standing still and 30 while zoomed in. All three can be changed.
 - **Zoom key** (hold <kbd>C</kbd> by default) with adjustable strength. The zoomed area gets more detail first.
 - **Shared terrain (optional).** With a small server plugin, players see what others explored, built, or generated. See [below](#server-plugin).
+
+### Pictures
+
+![A mob farm in the distance, before as solid blue pillars and after with all its floors](images/farm.jpg)
+
+*A mob farm about 220 blocks away, with **Detailed Buildings** off and on.*
+
+![The Nether, before with flat gray walls in the distance and after with real terrain](images/nether.jpg)
+
+*The Nether in the previous version and in this one.*
+
+![Snowy mountains with a pillager outpost, a frozen ocean behind them](images/snow.jpg)
+
+*Snowy mountains with a pillager outpost.*
+
+All pictures were taken in a separate test world on Minecraft 26.3.
 
 ### Measurements
 
