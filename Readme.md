@@ -64,8 +64,8 @@ Zooming in 6 times, and joining a world for the first time with the detailed dis
 |---|---|---|
 | 90% of the zoomed view has its final detail after | 11 s | 1.8–2.6 s |
 | Same when zooming in there again | 11 s | under 0.2 s |
-| Terrain up to 1,000 blocks away has its final detail after | 7.0 s | 4.4 s |
-| Same up to 15,500 blocks | 8.3 s | 6.4 s |
+| Terrain up to 1,000 blocks away has its final detail after | 6.5–7.0 s | 4.4–4.7 s |
+| Same up to 15,500 blocks | 7.9–8.3 s | 5.0–6.4 s |
 
 Flying at about 39 blocks per second (elytra with rockets), without an FPS limit:
 
@@ -77,6 +77,18 @@ Flying at about 39 blocks per second (elytra with rockets), without an FPS limit
 | Average FPS on 26.2 | 234 | 207 |
 
 This uses about 1.5 to 2 times as much CPU while flying. Below the FPS limit generation still pauses.
+
+Real terrain is generated faster in this version, since only the part of each chunk that can be seen from outside is calculated. Terrain about to be reached that already has its real shape in the same flight:
+
+| | Third release | This version |
+|---|---|---|
+| 26.4.1 | 73–87% | 93–96% |
+| 26.3 | 95% | 99–100% |
+| 26.2 | 59–67% | 69–73% |
+| 1.21.11 | 26–43% | 63% |
+| 1.21.1 | 26% | 90% |
+
+Average FPS was up to about 11% lower, since more detailed terrain is drawn. The values of the third release differ from the first table because every flight is a bit different.
 
 In the Nether for about 45 seconds:
 

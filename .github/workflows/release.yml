@@ -43,7 +43,8 @@ jobs:
           - Distant forests are uneven instead of looking like smooth green hills
           - Mountains get some haze depending on their distance
           - The render distance can be set to up to 16,384 chunks
-          - Generating real terrain uses less CPU, with the same result
+          - Real terrain is generated faster, so more of it is ready before you get there. Most noticeable on Minecraft 1.21.1
+          - Fixed grass and lakes in the wrong places on Minecraft 26.4
 
           `DistantHorizonsShare` is an optional plugin for Paper servers, it doesn't belong in the `mods` folder.
 
