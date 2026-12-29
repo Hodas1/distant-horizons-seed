@@ -565,7 +565,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 	#endif
 	/** @param path inside of vanilla's world generation data */
 	@Nullable
-	private static InputStream openGameFile(String path) { return Minecraft.class.getResourceAsStream("/data/minecraft/worldgen/" + path); }
+	static InputStream openGameFile(String path) { return Minecraft.class.getResourceAsStream("/data/minecraft/worldgen/" + path); }
 	
 	/** Where Minecraft places each surface biome. */
 	private static List<SeedBiomeTable.Box> createBiomeBoxes()

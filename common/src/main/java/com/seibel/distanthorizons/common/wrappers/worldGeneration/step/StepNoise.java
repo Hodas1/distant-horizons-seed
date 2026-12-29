@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import com.seibel.distanthorizons.common.wrappers.chunk.ChunkWrapper;
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.DhChunkGenerator;
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.params.ThreadWorldGenParams;
+import com.seibel.distanthorizons.common.wrappers.worldGeneration.seed.SurfaceChunk;
 
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.mimicObject.DhLitWorldGenRegion;
 import com.seibel.distanthorizons.core.util.gridList.ArrayGridList;
@@ -99,15 +100,30 @@ public final class StepNoise extends AbstractWorldGenStep
 							tParams.structFeatManager.forWorldGenRegion(worldGenRegion), 
 							chunk));
 			#else
-			chunk = this.dhChunkGen.confirmFutureWasRunSynchronously(
-						this.dhChunkGen.globalParams.generator.fillFromNoise(
-							Blender.of(worldGenRegion), 
-							this.dhChunkGen.globalParams.randomState,
-							tParams.structFeatManager.forWorldGenRegion(worldGenRegion), 
-							chunk));
+			#if (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0)
+			SurfaceChunk.onTerrainStart(chunk);
+			#endif
+			chunk = this.fillFromNoise(tParams, worldGenRegion, chunk);
+			#if (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0)
+			if (SurfaceChunk.needsFullHeight(chunk))
+			{
+				this.fillFromNoise(tParams, worldGenRegion, chunk);
+			}
+			#endif
 			#endif
 		}
 	}
+	#if MC_VER >= MC_1_21_1
+	private ChunkAccess fillFromNoise(ThreadWorldGenParams tParams, DhLitWorldGenRegion worldGenRegion, ChunkAccess chunk)
+	{
+		return this.dhChunkGen.confirmFutureWasRunSynchronously(
+			this.dhChunkGen.globalParams.generator.fillFromNoise(
+				Blender.of(worldGenRegion), 
+				this.dhChunkGen.globalParams.randomState,
+				tParams.structFeatManager.forWorldGenRegion(worldGenRegion), 
+				chunk));
+	}
+	#endif
 	
 }
 #endif

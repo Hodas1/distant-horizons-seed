@@ -329,6 +329,14 @@ public class ChunkFileReader implements AutoCloseable
 	}
 	public static ProtoChunk CreateProtoChunk(ServerLevel level, ChunkPos chunkPos)
 	{
+		#if (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0)
+		ProtoChunk surfaceChunk = com.seibel.distanthorizons.common.wrappers.worldGeneration.seed.SurfaceChunk.createOrNull(level, chunkPos);
+		if (surfaceChunk != null)
+		{
+			return surfaceChunk;
+		}
+		#endif
+		
 		#if MC_VER <= MC_1_16_5
 		return new ProtoChunk(chunkPos, UpgradeData.EMPTY);
 		#elif MC_VER <= MC_1_17_1

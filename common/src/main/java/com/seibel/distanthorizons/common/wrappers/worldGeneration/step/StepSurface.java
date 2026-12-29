@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import com.seibel.distanthorizons.common.wrappers.chunk.ChunkWrapper;
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.DhChunkGenerator;
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.params.ThreadWorldGenParams;
+import com.seibel.distanthorizons.common.wrappers.worldGeneration.seed.SurfaceChunk;
 
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.mimicObject.DhLitWorldGenRegion;
 import com.seibel.distanthorizons.core.util.gridList.ArrayGridList;
@@ -78,6 +79,10 @@ public final class StepSurface extends AbstractWorldGenStep
 			this.dhChunkGen.globalParams.generator.buildSurface(worldGenRegion, tParams.structFeatManager.forWorldGenRegion(worldGenRegion), chunk);
 			#else
 			this.dhChunkGen.globalParams.generator.buildSurface(worldGenRegion, tParams.structFeatManager.forWorldGenRegion(worldGenRegion), this.dhChunkGen.globalParams.randomState, chunk);
+			#endif
+			
+			#if (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0)
+			SurfaceChunk.onTerrainEnd(chunk);
 			#endif
 		}
 	}

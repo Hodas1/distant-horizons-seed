@@ -29,6 +29,7 @@ import java.util.Set;
 import com.seibel.distanthorizons.common.wrappers.chunk.ChunkWrapper;
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.DhChunkGenerator;
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.params.ThreadWorldGenParams;
+import com.seibel.distanthorizons.common.wrappers.worldGeneration.seed.SurfaceChunk;
 
 import com.seibel.distanthorizons.common.wrappers.worldGeneration.mimicObject.DhLitWorldGenRegion;
 import com.seibel.distanthorizons.core.util.gridList.ArrayGridList;
@@ -96,31 +97,41 @@ public final class StepTerrain extends AbstractWorldGenStep
 			// since the terracotta is only applied up to the (outdated) height.
 			chunkWrapper.trySetStatus(ChunkStatus.BIOMES);
 			
-			#if MC_VER <= MC_26_3_0
-			this.dhChunkGen.confirmFutureWasRunSynchronously(this.dhChunkGen.globalParams.generator.buildTerrain(
-				chunk, 
-				Blender.of(worldGenRegion),
-				this.dhChunkGen.globalParams.randomState,
-				tParams.structFeatManager.forWorldGenRegion(worldGenRegion),
-				// the biome manager must be pulled from the region, not the server level,
-				// otherwise this can cause the thread to get stuck waiting on requests that will never finish.
-				worldGenRegion.getBiomeManager(),
-				worldGenRegion,
-				possibleBiomes
-			));
-			#else
-			this.dhChunkGen.confirmFutureWasRunSynchronously(this.dhChunkGen.globalParams.generator.buildTerrain(
-				chunk,
-				Blender.of(worldGenRegion),
-				this.dhChunkGen.globalParams.randomState,
-				tParams.structFeatManager.forWorldGenRegion(worldGenRegion),
-				worldGenRegion,
-				possibleBiomes
-			));
-			#endif
+			SurfaceChunk.onTerrainStart(chunk);
+			this.buildTerrain(tParams, worldGenRegion, chunk, possibleBiomes);
+			if (SurfaceChunk.needsFullHeight(chunk))
+			{
+				this.buildTerrain(tParams, worldGenRegion, chunk, possibleBiomes);
+			}
+			SurfaceChunk.onTerrainEnd(chunk);
 			
 			chunkWrapper.trySetStatus(STATUS);
 		}
+	}
+	private void buildTerrain(ThreadWorldGenParams tParams, DhLitWorldGenRegion worldGenRegion, ChunkAccess chunk, Set<Holder<Biome>> possibleBiomes)
+	{
+		#if MC_VER <= MC_26_3_0
+		this.dhChunkGen.confirmFutureWasRunSynchronously(this.dhChunkGen.globalParams.generator.buildTerrain(
+			chunk, 
+			Blender.of(worldGenRegion),
+			this.dhChunkGen.globalParams.randomState,
+			tParams.structFeatManager.forWorldGenRegion(worldGenRegion),
+			// the biome manager must be pulled from the region, not the server level,
+			// otherwise this can cause the thread to get stuck waiting on requests that will never finish.
+			worldGenRegion.getBiomeManager(),
+			worldGenRegion,
+			possibleBiomes
+		));
+		#else
+		this.dhChunkGen.confirmFutureWasRunSynchronously(this.dhChunkGen.globalParams.generator.buildTerrain(
+			chunk,
+			Blender.of(worldGenRegion),
+			this.dhChunkGen.globalParams.randomState,
+			tParams.structFeatManager.forWorldGenRegion(worldGenRegion),
+			worldGenRegion,
+			possibleBiomes
+		));
+		#endif
 	}
 	
 	

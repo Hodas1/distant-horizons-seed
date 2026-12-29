@@ -12,7 +12,9 @@
     "server.MixinLevelTicks",
     "server.MixinServerLevelStructureManager",
     "server.MixinStructureTemplatePalette",
-    "server.MixinJigsawPlacer"
+    "server.MixinJigsawPlacer",
+    "server.MixinSurfaceHeight",
+    "server.MixinSurfaceCaves"
   ],
   "client": [
     "client.MixinCameraZoom",

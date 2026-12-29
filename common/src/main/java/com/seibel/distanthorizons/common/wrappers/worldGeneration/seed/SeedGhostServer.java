@@ -30,6 +30,7 @@ import com.mojang.authlib.services.ServicesKeySet;
 import com.mojang.authlib.yggdrasil.ServicesKeySet;
 #endif
 import com.mojang.serialization.Lifecycle;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedTerrainSolver;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import net.minecraft.SystemReport;
@@ -133,6 +134,8 @@ public class SeedGhostServer extends MinecraftServer
 	private final CloseableResourceManager resourceManager;
 	private final LocalSampleLogger sampleLogger = new LocalSampleLogger(4);
 	private final ConcurrentHashMap<ServerLevel, SeedStructures> structuresByLevel = new ConcurrentHashMap<>();
+	/** empty if the whole level has to be generated, see {@link SurfaceChunk} */
+	private final ConcurrentHashMap<ServerLevel, Optional<SeedSurfaceRules>> surfaceRulesByLevel = new ConcurrentHashMap<>();
 	
 	
 	
@@ -313,6 +316,31 @@ public class SeedGhostServer extends MinecraftServer
 		return (level.getServer() instanceof SeedGhostServer)
 			? ((SeedGhostServer) level.getServer()).structuresByLevel.computeIfAbsent(level, SeedStructures::new)
 			: null;
+	}
+	
+	/** @return null if the whole level has to be generated, IE for dimensions without a surface */
+	@Nullable
+	public static SeedSurfaceRules getSurfaceRulesOrNull(ServerLevel level)
+	{
+		if (level.dimension() != Level.OVERWORLD || !(level.getServer() instanceof SeedGhostServer))
+		{
+			return null;
+		}
+		
+		SeedGhostServer server = (SeedGhostServer) level.getServer();
+		return server.surfaceRulesByLevel.computeIfAbsent(level, server::createSurfaceRules).orElse(null);
+	}
+	private Optional<SeedSurfaceRules> createSurfaceRules(ServerLevel level)
+	{
+		try
+		{
+			return Optional.of(new SeedSurfaceRules(level, new SeedTerrainSolver(this.seed, SeedWorldProvider::openGameFile)));
+		}
+		catch (Exception e)
+		{
+			LOGGER.warn("Unable to calculate the surface's height from the seed, the caves below it will be generated as well. Error: ["+e.getMessage()+"].", e);
+			return Optional.empty();
+		}
 	}
 	
 	/** @throws IllegalArgumentException if the dimension isn't one of vanilla's */
