@@ -131,6 +131,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 	/** in blocks, small movements like being pushed don't count */
 	private static final double STANDING_STILL_DISTANCE = 0.5;
 	private static final long STANDING_STILL_TIME_IN_MS = 1_000L;
+	private final Object standingStillLock = new Object();
 	private double lastStillX = 0.0;
 	private double lastStillY = 0.0;
 	private double lastStillZ = 0.0;
@@ -377,7 +378,7 @@ public class SeedWorldProvider implements ISeedWorldProvider
 			: Config.Client.SeedTerrain.minFps.get();
 	}
 	/** looking around doesn't count as moving */
-	private synchronized boolean isStandingStill(Minecraft minecraft)
+	private boolean isStandingStill(Minecraft minecraft)
 	{
 		Entity camera = minecraft.getCameraEntity();
 		if (camera == null)
@@ -385,21 +386,25 @@ public class SeedWorldProvider implements ISeedWorldProvider
 			return false;
 		}
 		
-		long nowMs = System.currentTimeMillis();
-		double x = camera.getX();
-		double y = camera.getY();
-		double z = camera.getZ();
-		double xDiff = x - this.lastStillX;
-		double yDiff = y - this.lastStillY;
-		double zDiff = z - this.lastStillZ;
-		if ((xDiff * xDiff) + (yDiff * yDiff) + (zDiff * zDiff) > STANDING_STILL_DISTANCE * STANDING_STILL_DISTANCE)
+		// has its own lock since creating the hidden world takes seconds, and the game would freeze until that's done
+		synchronized (this.standingStillLock)
 		{
-			this.lastStillX = x;
-			this.lastStillY = y;
-			this.lastStillZ = z;
-			this.lastMoveMs = nowMs;
+			long nowMs = System.currentTimeMillis();
+			double x = camera.getX();
+			double y = camera.getY();
+			double z = camera.getZ();
+			double xDiff = x - this.lastStillX;
+			double yDiff = y - this.lastStillY;
+			double zDiff = z - this.lastStillZ;
+			if ((xDiff * xDiff) + (yDiff * yDiff) + (zDiff * zDiff) > STANDING_STILL_DISTANCE * STANDING_STILL_DISTANCE)
+			{
+				this.lastStillX = x;
+				this.lastStillY = y;
+				this.lastStillZ = z;
+				this.lastMoveMs = nowMs;
+			}
+			return nowMs - this.lastMoveMs > STANDING_STILL_TIME_IN_MS;
 		}
-		return nowMs - this.lastMoveMs > STANDING_STILL_TIME_IN_MS;
 	}
 	
 	private static double getRefreshRate(Minecraft minecraft)
