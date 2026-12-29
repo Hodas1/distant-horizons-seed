@@ -130,6 +130,13 @@ public class LodDataBuilder
 			int inclusiveMinBuildHeight = chunkWrapper.getInclusiveMinBuildHeight();
 			int dataCapacity = chunkWrapper.getHeight() / 4;
 			
+			// most of what's below the surface is only made out of a single block
+			boolean[] isUniformSection = new boolean[((exclusiveMaxBuildHeight - inclusiveMinBuildHeight) / LodUtil.CHUNK_WIDTH) + 1];
+			for (int i = 0; i < isUniformSection.length - 1; i++)
+			{
+				isUniformSection[i] = chunkWrapper.isUniformSection(inclusiveMinBuildHeight + (i * LodUtil.CHUNK_WIDTH));
+			}
+			
 			for (int relBlockX = 0; relBlockX < LodUtil.CHUNK_WIDTH; relBlockX++)
 			{
 				for (int relBlockZ = 0; relBlockZ < LodUtil.CHUNK_WIDTH; relBlockZ++)
@@ -188,9 +195,15 @@ public class LodDataBuilder
 					
 					// Process blocks from top to bottom
 					boolean forceSingleBlock = false;
+					IBiomeWrapper chunkBiome = null;
 					for (; y >= minBuildHeight; y--)
 					{
-						IBiomeWrapper newBiome = chunkWrapper.getBiome(relBlockX, y, relBlockZ);
+						// each biome is 4 blocks high
+						if (chunkBiome == null || (y & 3) == 3)
+						{
+							chunkBiome = chunkWrapper.getBiome(relBlockX, y, relBlockZ);
+						}
+						IBiomeWrapper newBiome = chunkBiome;
 						IBlockStateWrapper newBlockState = previousBlockState = chunkWrapper.getBlockState(relBlockX, y, relBlockZ, mcBlockPos, previousBlockState);
 						byte newBlockLight = (byte) chunkWrapper.getDhBlockLight(relBlockX, y + 1, relBlockZ);
 						byte newSkyLight = (byte) chunkWrapper.getDhSkyLight(relBlockX, y + 1, relBlockZ);
@@ -248,6 +261,11 @@ public class LodDataBuilder
 							{
 								dataSource.isEmpty = false;
 							}
+						}
+						else if (isUniformSection[(y - inclusiveMinBuildHeight) / LodUtil.CHUNK_WIDTH])
+						{
+							// nothing can change before the next biome
+							y = Math.max(y & ~3, minBuildHeight);
 						}
 					}
 					

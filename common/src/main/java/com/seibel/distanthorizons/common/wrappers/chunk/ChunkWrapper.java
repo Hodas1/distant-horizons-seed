@@ -397,6 +397,22 @@ public class ChunkWrapper implements IChunkWrapper
 	}
 	private int getChunkSectionMinHeight(int index) { return (index * 16) + this.getInclusiveMinBuildHeight(); }
 	
+	#if MC_VER >= MC_1_18_2
+	@Override
+	public boolean isUniformSection(int relY)
+	{
+		LevelChunkSection[] sections = this.chunk.getSections();
+		int index = Math.floorDiv(relY - this.getInclusiveMinBuildHeight(), 16);
+		if (index < 0 || index >= sections.length || sections[index] == null)
+		{
+			return false;
+		}
+		
+		BlockState firstBlock = sections[index].getBlockState(0, 0, 0);
+		return !sections[index].maybeHas((block) -> block != firstBlock);
+	}
+	#endif
+	
 	@Override
 	public void createDhHeightMaps()
 	{

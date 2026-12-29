@@ -62,6 +62,11 @@ public interface IChunkWrapper extends IBindable
 	 * or {@link IChunkWrapper#getExclusiveMaxBuildHeight()} if this chunk is completely empty.
 	 */
 	int getMaxNonEmptyHeight();
+	/** 
+	 * @param relY the lowest Y position of a 16 blocks high section 
+	 * @return true if the section only contains a single type of block, false if that isn't known 
+	 */
+	default boolean isUniformSection(int relY) { return false; }
 	
 	void createDhHeightMaps();
 	
