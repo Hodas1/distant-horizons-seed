@@ -57,6 +57,8 @@ uniform sampler2D uDhDepthTexture;
 
 vec3 calcViewPosition(float fragmentDepth, mat4 invMvmProj);
 
+float getEndFogThickness(float dist);
+float getHazeThickness(float dist);
 float getFarFogThickness(float dist);
 float getHeightFogThickness(float dist);
 float calculateHeightFogDepth(float worldYPos);
@@ -176,7 +178,7 @@ vec3 calcViewPosition(float fragmentDepth, mat4 invMvmProj)
 // far fog //
 //=========//
 
-float getFarFogThickness(float dist)
+float getEndFogThickness(float dist)
 {
     if (uFogFalloffType == 0) // LINEAR
     {
@@ -190,6 +192,23 @@ float getFarFogThickness(float dist)
     {
         return exponentialSquaredFog(dist, uFarFogStart, uFarFogLength, uFarFogMin, uFarFogRange, uFarFogDensity);
     }
+}
+
+/**
+ * The normal fog is only at the end of the render distance.
+ * If that is very far away the mountains in front of it would all look equally close,
+ * so there's also some haze that depends on the actual distance.
+ */
+float getHazeThickness(float dist)
+{
+    float renderDistance = 1.0 / uFogScale;
+    float strength = smoothstep(4000.0, 24000.0, renderDistance) * uFarFogRange;
+    return 0.68 * strength * (1.0 - exp(-pow(dist * renderDistance / 26000.0, 1.35)));
+}
+
+float getFarFogThickness(float dist)
+{
+    return 1.0 - (1.0 - getEndFogThickness(dist)) * (1.0 - getHazeThickness(dist));
 }
 
 float getHeightFogThickness(float dist)

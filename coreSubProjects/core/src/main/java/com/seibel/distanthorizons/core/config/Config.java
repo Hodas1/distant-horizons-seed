@@ -110,7 +110,7 @@ public class Config
 			public static ConfigUIComment seedTerrainHeader = new ConfigUIComment.Builder().setParentConfigClass(SeedTerrain.class).build();
 			
 			public static ConfigEntry<Integer> maxDistanceInChunks = new ConfigEntry.Builder<Integer>()
-				.setMinDefaultMax(8, 1000, 4096)
+				.setMinDefaultMax(8, 1000, 16384)
 				.comment(""
 					+ "How far away terrain is generated from the seed, in chunks. \n"
 					+ "Can't go past the LOD render distance. \n"
@@ -341,7 +341,7 @@ public class Config
 					public static ConfigUIComment qualityHeader = new ConfigUIComment.Builder().setParentConfigClass(Quality.class).build();
 					
 					public static ConfigEntry<Integer> lodChunkRenderDistanceRadius = new ConfigEntry.Builder<Integer>()
-						.setMinDefaultMax(32, 256, 4096)
+						.setMinDefaultMax(32, 256, 16384)
 						.comment("" +
 							"The radius of the mod's render distance. (measured in chunks)\n" +
 							"\n" +
