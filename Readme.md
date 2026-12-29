@@ -15,7 +15,7 @@ This project isn't affiliated with or supported by the Distant Horizons team. Pl
 
 - **Seed terrain on multiplayer.** The server doesn't need any mod. Real chunks always replace calculated ones.
 - **The whole horizon after a few seconds.** Terrain past the closest area isn't generated chunk by chunk. A solver calculates only its height and climate directly from the seed, thousands of times faster than generating the chunks.
-- **Forests, snow, villages, temples and outposts** in the distance, simplified. Closer than 32 chunks (adjustable) everything has its real shape.
+- **Forests, snow, villages, temples and outposts** in the distance, simplified. Closer than 32 chunks (adjustable) everything has its real shape. Past about 3,000 blocks groups of trees are drawn as one and buildings are plain boxes, so both stay visible up to about 12,000 blocks. Even farther away trees only color the ground.
 - **Fast rendering.** Distant terrain is drawn from a few shared buffers, and terrain hidden behind mountains is skipped.
 - **No holes while moving.** Distant terrain stays visible until the real chunks have loaded.
 - **Terrain ahead first.** While you move, terrain improves in rings around you, and each ring starts with the direction you're going. This also works at elytra speed, where generation was paused before. Can be turned off with **Improve Terrain Ahead First**.
@@ -26,7 +26,8 @@ This project isn't affiliated with or supported by the Distant Horizons team. Pl
 - **Detailed buildings.** Farms, towers and houses keep every floor that can be seen from the outside. Before, only 6 layers per column were kept by default, so tall mob farms turned into dark, solid blocks. Floors in complete darkness get a little light in the distance so you can tell them apart. Layers nobody can see, like ore inside a mountain, are joined instead. Can be turned off with **Detailed Buildings**.
 - **Soft, rounded terrain edge** that fades into the sky.
 - **FPS limits.** Generation pauses below 70 FPS while moving, 40 while standing still and 30 while zoomed in. All three can be changed.
-- **Zoom key** (hold <kbd>C</kbd> by default) with adjustable strength. The zoomed area gets more detail first.
+- **Zoom key** (hold <kbd>C</kbd> by default) with adjustable strength. The zoomed area gets more detail first, and only what you can see is loaded.
+- **Up to 16,384 chunks far.** Mountains get some haze depending on their distance, so you can tell which ones are closer. It starts past 256 chunks and follows the fog settings.
 - **Shared terrain (optional).** With a small server plugin, players see what others explored, built, or generated. See [below](#server-plugin).
 
 ### Pictures
@@ -49,17 +50,26 @@ All pictures were taken in a separate test world on Minecraft 26.3.
 
 Measured with Minecraft 26.3, a render distance of 1000 chunks and an i5-10400F with a GTX 1660 Super, standing still for about a minute after joining with an empty Distant Horizons folder:
 
-| | First release | This version |
+| | First release | Third release |
 |---|---|---|
 | Terrain visible up to | about 2,000–2,900 blocks | 16,000 blocks, complete after about 15 s |
 | CPU use (limited to 60 FPS) | 49% | 21% |
 | Disk space | 20 MB | 7 MB |
 
-At 4096 chunks the horizon is 65,536 blocks away, it was complete after about 20 seconds and ran at about 355 FPS (without a limit, and with the detailed distance set to 0). Farther terrain would be about one pixel high.
+At 4096 chunks the horizon is 65,536 blocks away. It was complete after about 15 seconds and ran at about 60 FPS with VSync, and CPU use dropped to 2–6% once everything was loaded (with the detailed distance set to 0). 16,384 chunks (262,144 blocks) also work and were complete after about 20 seconds, but look almost the same.
+
+Zooming in 6 times, and joining a world for the first time with the detailed distance set to 100 chunks:
+
+| | Third release | This version |
+|---|---|---|
+| 90% of the zoomed view has its final detail after | 11 s | 1.8–2.6 s |
+| Same when zooming in there again | 11 s | under 0.2 s |
+| Terrain up to 1,000 blocks away has its final detail after | 7.0 s | 4.4 s |
+| Same up to 15,500 blocks | 8.3 s | 6.4 s |
 
 Flying at about 39 blocks per second (elytra with rockets), without an FPS limit:
 
-| | Previous version | This version |
+| | Second release | Third release |
 |---|---|---|
 | Terrain about to be reached that already has its real shape, 26.3 | 26% | 86% |
 | Same on 26.2 | 7% | 57% |
@@ -70,7 +80,7 @@ This uses about 1.5 to 2 times as much CPU while flying. Below the FPS limit gen
 
 In the Nether for about 45 seconds:
 
-| | Previous version | This version |
+| | Second release | Third release |
 |---|---|---|
 | Average FPS at a lava lake | 551 | 316 |
 | Average FPS in a crimson forest | 391 | 368 |

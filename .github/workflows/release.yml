@@ -37,12 +37,13 @@ jobs:
           Unofficial modified build of Distant Horizons for Fabric, needs Fabric API. Download the jar for your Minecraft version: **26.4** (also 26.4.1), **26.3**, **26.2**, **1.21.11** or **1.21.1**.
 
           **New in this version**
-          - Buildings keep every visible floor in the distance, mob farms no longer turn into dark blocks
-          - The Nether is calculated from the seed instead of showing gray walls
-          - Terrain ahead of you improves first while you move
-          - Caves that continue past the loaded chunks end in darkness
-          - The calculated horizon stays saved, and renaming a server in your list keeps its terrain
-          - Eroded badlands no longer have stone pillars on 26.3 and newer, saved terrain is repaired once
+          - Zooming in loads only what you can see, so it gets sharp much sooner
+          - Distant terrain gets its final detail sooner after joining
+          - Trees and buildings are visible four times farther away, up to about 12,000 blocks
+          - Distant forests are uneven instead of looking like smooth green hills
+          - Mountains get some haze depending on their distance
+          - The render distance can be set to up to 16,384 chunks
+          - Generating real terrain uses less CPU, with the same result
 
           `DistantHorizonsShare` is an optional plugin for Paper servers, it doesn't belong in the `mods` folder.
 
