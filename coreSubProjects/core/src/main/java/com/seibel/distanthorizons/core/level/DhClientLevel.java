@@ -208,7 +208,7 @@ public class DhClientLevel extends AbstractDhLevel implements IDhClientLevel
 		ISeedTerrain seedTerrain = this.remoteDataSourceProvider.getSeedTerrain();
 		if (seedTerrain != null)
 		{
-			seedTerrain.setBuildingListener(this.clientside::reloadPos);
+			seedTerrain.setBuildingListener(this.clientside::reloadBuildings);
 		}
 		this.sessionConfigListener = this.networkState != null
 			? this.networkState.addSessionConfigListener(this.clientside::onGeneratorPlanChanged)

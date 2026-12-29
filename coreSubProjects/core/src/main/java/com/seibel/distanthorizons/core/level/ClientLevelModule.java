@@ -227,6 +227,16 @@ public class ClientLevelModule implements Closeable, IDataSourceUpdateListenerFu
 		}
 	}
 
+	/** should be called if buildings were found in terrain that's calculated from the seed */
+	public void reloadBuildings(long pos)
+	{
+		ClientRenderState clientRenderState = this.ClientRenderStateRef.get();
+		if (clientRenderState != null && clientRenderState.quadtree != null)
+		{
+			clientRenderState.quadtree.queueBuildingsToReload(pos);
+		}
+	}
+	
 	public void onGeneratorPlanChanged()
 	{
 		ClientRenderState clientRenderState = this.ClientRenderStateRef.get();

@@ -97,8 +97,13 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	private final ConcurrentLinkedQueue<Long> sectionsToReload = new ConcurrentLinkedQueue<>();
 	
 	private static final long ADJACENT_RELOAD_DELAY_IN_MS = 4_000L;
+	/** 
+	 * Sections that aren't close to the player consist of multiple smaller ones. 
+	 * While chunks are generated they'd be created again for each of them, a bit later they are created once with all changes.
+	 */
+	private static final long DISTANT_RELOAD_DELAY_IN_MS = 2_500L;
 	/** when sections next to a changed section should be added to {@link LodQuadTree#sectionsToReload} */
-	private final ConcurrentHashMap<Long, Long> adjacentReloadTimeByPos = new ConcurrentHashMap<>();
+	private final ConcurrentHashMap<Long, Long> delayedReloadTimeByPos = new ConcurrentHashMap<>();
 	private final IDhClientLevel level;
 	/** 
 	 * Note: this doesn't lock all operations as some other threads/operations
@@ -145,7 +150,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	private final Set<Long> missingGenerationPosSet = Collections.newSetFromMap(new ConcurrentHashMap<>()); // concurrency is annoying but required due to needing to add/remove items in the world gen future
 	private final Set<Long> queuedGenerationPosSet = Collections.newSetFromMap(new ConcurrentHashMap<>());
 	/** cached array to prevent having to re-allocate it each tick */
-	private final ArrayList<Long> sortedMissingPosList = new ArrayList<>();
+	private final LongArrayList sortedMissingPosList = new LongArrayList();
 	
 	private long lastRegenTaskCountQueryMs = 0L;
 	private long cachedRegenTaskCount = 0L;
@@ -1066,14 +1071,14 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	
 	private void reloadQueuedSections()
 	{
-		if (!this.adjacentReloadTimeByPos.isEmpty())
+		if (!this.delayedReloadTimeByPos.isEmpty())
 		{
 			long nowMs = System.currentTimeMillis();
-			this.adjacentReloadTimeByPos.forEach((adjacentPos, reloadTimeMs) ->
+			this.delayedReloadTimeByPos.forEach((delayedPos, reloadTimeMs) ->
 			{
-				if (reloadTimeMs <= nowMs && this.adjacentReloadTimeByPos.remove(adjacentPos, reloadTimeMs))
+				if (reloadTimeMs <= nowMs && this.delayedReloadTimeByPos.remove(delayedPos, reloadTimeMs))
 				{
-					this.sectionsToReload.add(adjacentPos);
+					this.sectionsToReload.add(delayedPos);
 				}
 			});
 		}
@@ -1312,35 +1317,37 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	}
 	private static final long MS_BETWEEN_OUTDATED_TASK_CHECKS = 500L;
 	
+	private static final long MS_BETWEEN_MISSING_POS_COUNTS = 200L;
+	/** only used by the queue thread */
+	private long lastMissingPosCountMs = 0;
+	
 	private void startQueuedRetrievalTasks(DhBlockPos2D playerPos)
 	{
 		// sort the nodes from nearest to farthest
 		this.sortedMissingPosList.clear();
 		this.sortedMissingPosList.addAll(this.missingGenerationPosSet);
 		boolean nearestFirst = this.fullDataSourceProvider.retrieveNearestFirst();
-		// the priority can change during the sort
-		HashMap<Long, Integer> priorityByPos = new HashMap<>();
-		if (nearestFirst)
+		DhVec3f lookVector = nearestFirst ? WorldGenUtil.getLookVectorOrNull() : null;
+		PlayerMotion motion = PlayerMotion.getCurrent();
+		// This happens many times per second with thousands of positions. 
+		// The priority can also change during the sort, so it's only calculated once:
+		// it's in the upper half of each number, the index is in the lower half.
+		long[] sortedIndexes = new long[this.sortedMissingPosList.size()];
+		for (int i = 0; i < sortedIndexes.length; i++)
 		{
-			DhVec3f lookVector = WorldGenUtil.getLookVectorOrNull();
-			PlayerMotion motion = PlayerMotion.getCurrent();
-			for (int i = 0; i < this.sortedMissingPosList.size(); i++)
-			{
-				long pos = this.sortedMissingPosList.get(i);
-				priorityByPos.put(pos, WorldGenUtil.getGenerationPriority(pos, playerPos, lookVector, motion));
-			}
+			long pos = this.sortedMissingPosList.getLong(i);
+			int priority = nearestFirst
+				? WorldGenUtil.getGenerationPriority(pos, playerPos, lookVector, motion)
+				: DhSectionPos.getManhattanBlockDistance(pos, playerPos);
+			sortedIndexes[i] = ((long) priority << Integer.SIZE) | i;
 		}
-		this.sortedMissingPosList.sort((posA, posB) ->
+		Arrays.sort(sortedIndexes);
+		for (int i = 0; i < sortedIndexes.length; i++)
 		{
-			if (nearestFirst)
-			{
-				return Integer.compare(priorityByPos.get(posA), priorityByPos.get(posB));
-			}
-			
-			int aDist = DhSectionPos.getManhattanBlockDistance(posA, playerPos);
-			int bDist = DhSectionPos.getManhattanBlockDistance(posB, playerPos);
-			return Integer.compare(aDist, bDist);
-		});
+			sortedIndexes[i] = this.sortedMissingPosList.getLong((int) sortedIndexes[i]);
+		}
+		this.sortedMissingPosList.clear();
+		this.sortedMissingPosList.addElements(0, sortedIndexes);
 		
 		
 		
@@ -1355,7 +1362,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 				break;
 			}
 			
-			long missingPos = this.sortedMissingPosList.get(i);
+			long missingPos = this.sortedMissingPosList.getLong(i);
 			
 			// is this position within acceptable generator range?
 			if (!this.fullDataSourceProvider.isRetrievalAllowed(missingPos))
@@ -1401,6 +1408,17 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		// calc task count estimate //
 		//==========================//
 		
+		// going through all positions is slow and nothing here has to be exact
+		long nowMs = System.currentTimeMillis();
+		if (nearestFirst && !this.sortedMissingPosList.isEmpty())
+		{
+			if (nowMs - this.lastMissingPosCountMs < MS_BETWEEN_MISSING_POS_COUNTS)
+			{
+				return;
+			}
+			this.lastMissingPosCountMs = nowMs;
+		}
+		
 		// calculate an estimate for the max number of chunks for the queue
 		long totalWorldGenChunkCount = 0;
 		
@@ -1412,7 +1430,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			int closestLowDetailDistance = Integer.MAX_VALUE;
 			for (int i = 0; i < this.sortedMissingPosList.size(); i++)
 			{
-				long missingPos = this.sortedMissingPosList.get(i);
+				long missingPos = this.sortedMissingPosList.getLong(i);
 				
 				// positions the user doesn't want will never be generated, don't wait for them
 				if (nearestFirst
@@ -1880,9 +1898,16 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		// after the cache has been cleared,
 		// this is done to prevent accidentally using old cached data
 		
-		this.sectionsToReload.add(pos);
-		// also uses the newest version of the adjacent sections
-		this.adjacentReloadTimeByPos.remove(pos);
+		if (DhSectionPos.getDetailLevel(pos) == DhSectionPos.SECTION_BLOCK_DETAIL_LEVEL)
+		{
+			this.sectionsToReload.add(pos);
+			// also uses the newest version of the adjacent sections
+			this.delayedReloadTimeByPos.remove(pos);
+		}
+		else
+		{
+			this.delayedReloadTimeByPos.merge(pos, System.currentTimeMillis() + DISTANT_RELOAD_DELAY_IN_MS, Math::min);
+		}
 		
 		// the adjacent locations also need to be updated to make sure lighting
 		// and water updates correctly, otherwise oceans may have walls
@@ -1904,12 +1929,14 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			this.queueAdjacentPosToReload(DhSectionPos.getAdjacentPos(southPos, EDhDirection.EAST));
 		}
 	}
+	/** Buildings that were calculated from the seed don't change the sections next to them. */
+	public void queueBuildingsToReload(long pos) { this.sectionsToReload.add(pos); }
 	/** 
 	 * Only the edge of an adjacent section changes, so that isn't urgent. <br>
 	 * When a large area is generated all sections would be created again up to 8 times without waiting.
 	 */
 	private void queueAdjacentPosToReload(long pos)
-	{ this.adjacentReloadTimeByPos.putIfAbsent(pos, System.currentTimeMillis() + ADJACENT_RELOAD_DELAY_IN_MS); }
+	{ this.delayedReloadTimeByPos.putIfAbsent(pos, System.currentTimeMillis() + ADJACENT_RELOAD_DELAY_IN_MS); }
 	
 	//endregion external render requests
 	
