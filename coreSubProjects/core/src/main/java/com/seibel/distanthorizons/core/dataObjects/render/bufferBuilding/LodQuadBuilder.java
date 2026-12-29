@@ -161,6 +161,7 @@ public class LodQuadBuilder implements AutoCloseable
 	private final ArrayList<BufferQuad>[] slopedQuads = (ArrayList<BufferQuad>[]) new ArrayList[6];
 	/** the lowest opaque face that points up for each column, only used temporarily */
 	private final int[] lowestTopY = new int[ColumnRenderSource.WIDTH * ColumnRenderSource.WIDTH];
+	private final int[] highestTopY = new int[ColumnRenderSource.WIDTH * ColumnRenderSource.WIDTH];
 	private LodMeshBounds bounds = null;
 	private final ArrayList<BufferQuad> transparentModelQuads = new ArrayList<>();
 	/** opaque model quads drawn after SSAO */
@@ -666,11 +667,16 @@ public class LodQuadBuilder implements AutoCloseable
 		// everything below the lowest face that points up is solid,
 		// unless there's a face below it that points down
 		Arrays.fill(this.lowestTopY, Integer.MAX_VALUE);
+		Arrays.fill(this.highestTopY, LodMeshBounds.NO_OCCLUDER);
 		int up = EDhDirection.UP.faceIndex;
 		int down = EDhDirection.DOWN.faceIndex;
 		this.lowerTopY(this.opaqueQuads[up], columnWidth, false);
 		this.lowerTopY(this.slopedQuads[up], columnWidth, false);
 		this.lowerTopY(this.opaqueQuads[down], columnWidth, true);
+		
+		// water is a surface as well, but doesn't hide anything
+		this.raiseTopY(this.transparentQuads[up], columnWidth);
+		bounds.setSurface(this.highestTopY, columnWidth);
 		
 		int width = ColumnRenderSource.WIDTH;
 		int cellWidth = width / LodMeshBounds.OCCLUDER_CELLS;
@@ -728,7 +734,27 @@ public class LodQuadBuilder implements AutoCloseable
 					else
 					{
 						this.lowestTopY[index] = Math.min(this.lowestTopY[index], topY - 1);
+						this.highestTopY[index] = Math.max(this.highestTopY[index], topY);
 					}
+				}
+			}
+		}
+	}
+	
+	private void raiseTopY(ArrayList<BufferQuad> quads, int columnWidth)
+	{
+		int width = ColumnRenderSource.WIDTH;
+		for (int i = 0; i < quads.size(); i++)
+		{
+			BufferQuad quad = quads.get(i);
+			int maxX = Math.min(width, (quad.x + quad.widthEastWest + columnWidth - 1) / columnWidth);
+			int maxZ = Math.min(width, (quad.z + quad.widthNorthSouthOrHeight + columnWidth - 1) / columnWidth);
+			for (int x = Math.max(0, quad.x / columnWidth); x < maxX; x++)
+			{
+				for (int z = Math.max(0, quad.z / columnWidth); z < maxZ; z++)
+				{
+					int index = x * width + z;
+					this.highestTopY[index] = Math.max(this.highestTopY[index], quad.y);
 				}
 			}
 		}

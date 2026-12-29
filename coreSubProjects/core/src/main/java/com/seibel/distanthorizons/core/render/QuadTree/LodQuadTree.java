@@ -21,11 +21,13 @@ package com.seibel.distanthorizons.core.render.QuadTree;
 
 import com.seibel.distanthorizons.api.enums.config.EDhApiMaxHorizontalResolution;
 import com.seibel.distanthorizons.api.interfaces.render.IDhApiCustomRenderRegister;
+import com.seibel.distanthorizons.api.interfaces.render.renderDef.AbstractDhApiRenderDefinition;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.IDhApiDebugWireframeRenderer;
 import com.seibel.distanthorizons.core.util.math.DhVec3f;
 import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.config.listeners.IConfigListener;
 import com.seibel.distanthorizons.core.dataObjects.fullData.sources.FullDataSourceV2;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodBufferContainer;
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.enums.EDhDirection;
 import com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataSourceProviderV2;
@@ -42,6 +44,7 @@ import com.seibel.distanthorizons.core.pos.DhSectionPos;
 import com.seibel.distanthorizons.core.render.CameraZoom;
 import com.seibel.distanthorizons.core.render.PlayerMotion;
 import com.seibel.distanthorizons.core.render.RenderBufferHandler;
+import com.seibel.distanthorizons.core.render.ZoomDetail;
 import com.seibel.distanthorizons.core.render.renderer.DebugWireframeHandler;
 import com.seibel.distanthorizons.core.render.renderer.BeaconRenderHandler;
 import com.seibel.distanthorizons.core.render.renderer.IDebugRenderable;
@@ -54,6 +57,7 @@ import com.seibel.distanthorizons.core.util.objects.quadTree.QuadNode;
 import com.seibel.distanthorizons.core.util.objects.quadTree.QuadTree;
 import com.seibel.distanthorizons.core.util.threading.PriorityTaskPicker;
 import com.seibel.distanthorizons.core.util.threading.ThreadPoolUtil;
+import com.seibel.distanthorizons.coreapi.DependencyInjection.OverrideInjector;
 import com.seibel.distanthorizons.coreapi.util.MathUtil;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongIterator;
@@ -148,10 +152,40 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	private long lastOutdatedTaskCheckMs = 0L;
 	/** has to stay the same during a tick, otherwise parents and children would expect different detail levels */
 	private PlayerMotion tickMotion = PlayerMotion.getCurrent();
-	/** render loads finished as of the last tick */
-	private int lastCompletedRenderLoadCount = 0;
-	/** render loads held back this tick, world gen waits on them */
-	private int waitingRenderLoadCount = 0;
+	/** has to stay the same during a tick as well */
+	private volatile CameraZoom tickZoom = CameraZoom.INSTANCE.copy();
+	
+	/** sections that should be loaded, the most important ones are at the start */
+	private final ArrayDeque<LodRenderSection> waitingLoadQueue = new ArrayDeque<>();
+	/** how many loads can be ready to start, more would only delay important ones */
+	private static final int MAX_QUEUED_LOAD_COUNT = 2;
+	/** render loads that haven't been started yet, world gen waits on them */
+	private volatile int waitingRenderLoadCount = 0;
+	
+	private static final long MAX_RECENT_BYTE_COUNT = 192L * 1024L * 1024L;
+	private static final long MAX_RECENT_AGE_IN_MS = 120_000L;
+	/** sections that were replaced by a less detailed one a short time ago */
+	private final RecentSectionCache<LodBufferContainer> recentSections = new RecentSectionCache<>(MAX_RECENT_BYTE_COUNT, MAX_RECENT_AGE_IN_MS, LodBufferContainer::close);
+	
+	/** 
+	 * Only changed by the render thread.
+	 * @see LodBufferContainer#lastVisibleFrame 
+	 */
+	public volatile int renderedFrameCount = 0;
+	/** the ticks are a bit behind the frames */
+	private static final int VISIBLE_FRAME_COUNT = 10;
+	
+	private static final long MIN_NANOS_BETWEEN_TICKS = TimeUnit.MILLISECONDS.toNanos(25L);
+	/** ticking the tree should never use more than a small part of a single thread */
+	private static final int MIN_TICK_TIMES_BETWEEN_TICKS = 4;
+	/** see {@link LodQuadTree#onFrameRendered} */
+	private final ThreadPoolExecutor earlyTickThread;
+	private final AtomicBoolean earlyTickQueuedRef = new AtomicBoolean(false);
+	/** true if something could change before the next normal tick */
+	private volatile boolean earlyTickWanted = false;
+	private volatile long nextEarlyTickNano = System.nanoTime();
+	private volatile DhBlockPos2D lastTickPlayerPos = null;
+	private volatile boolean closed = false;
 	
 	private final ArrayList<LodRenderSection> debugNodeList = new ArrayList<>();
 	/** cached to prevent re-allocating each tick */
@@ -186,6 +220,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		this.blockRenderDistanceDiameter = viewDiameterInBlocks;
 		
 		this.fullDataRetrievalQueueThread = ThreadUtil.makeSingleDaemonThreadPool("["+this.level.getLevelWrapper().getDimensionName()+"] LodQuadTree Data Retrieval Queue");
+		this.earlyTickThread = ThreadUtil.makeSingleDaemonThreadPool("["+this.level.getLevelWrapper().getDimensionName()+"] LodQuadTree Early Tick");
 		
 		IDhApiCustomRenderRegister genericObjectRenderer = this.level.getGenericRendererRegister();
 		this.beaconRenderHandler = (genericObjectRenderer != null) ? new BeaconRenderHandler(genericObjectRenderer) : null;
@@ -244,7 +279,8 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	 */
 	public void tryTick(DhBlockPos2D playerPos)
 	{
-		if (this.level == null)
+		if (this.level == null
+			|| this.closed)
 		{
 			// the quad tree was created before a level reference was created
 			return;
@@ -255,12 +291,20 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		// don't tick the tree if a modification is still going
 		if (this.treeTickLock.tryLock())
 		{
+			long startNano = System.nanoTime();
+			// what's finished during this tick may need another one
+			this.earlyTickWanted = false;
+			this.lastTickPlayerPos = playerPos;
+			
 			// this shouldn't be updated while the tree is being iterated through
 			this.updateDetailLevelVariables();
 			
 			try
 			{
-				this.updateAllRenderSections(playerPos);
+				if (!this.closed)
+				{
+					this.updateAllRenderSections(playerPos);
+				}
 			}
 			catch (Exception e)
 			{
@@ -268,15 +312,56 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			}
 			finally
 			{
+				long endNano = System.nanoTime();
+				this.nextEarlyTickNano = endNano + Math.max(MIN_NANOS_BETWEEN_TICKS, (endNano - startNano) * MIN_TICK_TIMES_BETWEEN_TICKS);
 				this.treeTickLock.unlock();
 			}
 		}
 	}
+	
+	/**
+	 * Each detail level can only be loaded after the one before it is visible.
+	 * With just the normal ticks most of the time would be spent waiting for the next one. <br><br>
+	 * 
+	 * Called by the render thread.
+	 */
+	public void onFrameRendered()
+	{
+		DhBlockPos2D playerPos = this.lastTickPlayerPos;
+		if (playerPos == null
+			|| (!this.earlyTickWanted && !CameraZoom.INSTANCE.hasMovedSince(this.tickZoom))
+			|| System.nanoTime() - this.nextEarlyTickNano < 0
+			|| !this.earlyTickQueuedRef.compareAndSet(false, true))
+		{
+			return;
+		}
+		
+		try
+		{
+			this.earlyTickThread.execute(() ->
+			{
+				try
+				{
+					this.tryTick(playerPos);
+				}
+				finally
+				{
+					this.earlyTickQueuedRef.set(false);
+				}
+			});
+		}
+		catch (RejectedExecutionException ignore) { /* the tree was closed */ }
+	}
+	/** Called after a section can be rendered for the first time, can be called by any thread */
+	void onSectionLoaded() { this.earlyTickWanted = true; }
+	
 	private void updateAllRenderSections(DhBlockPos2D playerPos)
 	{
 		// this data will be updated as we walk through the tree
 		this.tickNodeHolder.clear();
 		this.tickMotion = PlayerMotion.getCurrent();
+		this.tickZoom = CameraZoom.INSTANCE.copy();
+		this.recentSections.removeOld(System.currentTimeMillis());
 		
 		
 		//===================//
@@ -337,7 +422,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			long rootPos = rootPosIterator.nextLong();
 			if (this.getNode(rootPos) == null)
 			{
-				this.setValue(rootPos, new LodRenderSection(rootPos, this, this.level, this.fullDataSourceProvider));
+				this.setValue(rootPos, this.createRenderSection(rootPos));
 			}
 			
 			QuadNode<LodRenderSection> rootNode = this.getNode(rootPos);
@@ -390,15 +475,13 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			// shouldn't happen, but just in case
 			if (node == null || node.value == null) { continue; }
 			
-			node.value.setRenderingEnabled(true);
-			this.altEnabledSections.add(node.value);
+			this.enableRenderSection(node.value);
 		}
 		for (QuadNode<LodRenderSection> node : this.tickNodeHolder.getEnableDeleteChildrenNodes())
 		{
 			if (node == null || node.value == null) { continue; }
 			
-			node.value.setRenderingEnabled(true);
-			this.altEnabledSections.add(node.value);
+			this.enableRenderSection(node.value);
 		}
 		
 		//endregion
@@ -461,8 +544,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			{
 				if (childRenderSection != null)
 				{
-					childRenderSection.setRenderingEnabled(false);
-					childRenderSection.close();
+					this.removeRenderSection(childRenderSection);
 				}
 			});
 		}
@@ -567,6 +649,19 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		
 	}
 	
+	private void enableRenderSection(LodRenderSection renderSection)
+	{
+		if (!renderSection.getRenderingEnabled()
+			&& this.tickZoom.magnification > CameraZoom.NOT_ZOOMED_MAGNIFICATION)
+		{
+			// the next detail level is needed if this section turns out to be visible 
+			this.earlyTickWanted = true;
+		}
+		
+		renderSection.setRenderingEnabled(true);
+		this.altEnabledSections.add(renderSection);
+	}
+	
 	//=========================//
 	// tick - recursive update //
 	//=========================//
@@ -610,7 +705,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		LodRenderSection renderSection = quadNode.value;
 		if (renderSection == null)
 		{
-			renderSection = new LodRenderSection(sectionPos, this, this.level, this.fullDataSourceProvider);
+			renderSection = this.createRenderSection(sectionPos);
 			quadNode.setValue(sectionPos, renderSection);
 		}
 		
@@ -627,6 +722,24 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		byte expectedDetailLevel = this.calcExpectedDetailLevel(playerPos, quadNode.sectionPos);
 		expectedDetailLevel = (byte) Math.min(expectedDetailLevel, this.minRootRenderDetailLevel);
 		expectedDetailLevel += DhSectionPos.SECTION_MINIMUM_DETAIL_LEVEL;
+		
+		boolean splitForZoom = false;
+		if (quadNode != rootNode
+			&& DhSectionPos.getDetailLevel(quadNode.sectionPos) > expectedDetailLevel
+			&& this.tickZoom.magnification > CameraZoom.NOT_ZOOMED_MAGNIFICATION
+			&& DhSectionPos.getDetailLevel(quadNode.sectionPos) <= this.calcUnzoomedSectionDetailLevel(playerPos, quadNode.sectionPos))
+		{
+			if (this.shouldSplitForZoom(renderSection))
+			{
+				splitForZoom = true;
+			}
+			else
+			{
+				// good enough
+				expectedDetailLevel = DhSectionPos.getDetailLevel(quadNode.sectionPos);
+			}
+		}
+		renderSection.splitForZoom = splitForZoom;
 		
 		// roots with too low detail are never drawn
 		boolean rootDetailTooLow = (quadNode == rootNode)
@@ -647,6 +760,10 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			}
 			else
 			{
+				LodBufferContainer parentContainer = (parentNode != null && parentNode.value.splitForZoom) 
+					? parentNode.value.renderBufferContainer 
+					: null;
+				renderSection.zoomPriority = (parentContainer != null) ? ZoomDetail.getPriority(parentContainer, this.tickZoom) : 0.0;
 				this.tickNodeHolder.addLoadSection(renderSection);
 			}
 		}
@@ -671,7 +788,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			// Rendering them at the finer level keeps the tree consistent and only
 			// affects a thin shell of sections around the zoom cone.
 			// The same goes for what's ahead of a moving player.
-			if (CameraZoom.INSTANCE.magnification > CameraZoom.NOT_ZOOMED_MAGNIFICATION
+			if (this.tickZoom.magnification > CameraZoom.NOT_ZOOMED_MAGNIFICATION
 				|| this.tickMotion.isMoving)
 			{
 				return this.onDesiredDetailLevel(quadNode, parentNode);
@@ -682,6 +799,44 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		
 		//endregion
 	}
+	/** 
+	 * Zooming in makes everything up to the end of the render distance look closer,
+	 * but most of that is hidden behind hills or too small to notice a difference.
+	 * @return true if the section should be replaced by smaller ones 
+	 */
+	private boolean shouldSplitForZoom(LodRenderSection renderSection)
+	{
+		if (renderSection.splitForZoom)
+		{
+			// The smaller sections can be hidden when the large one wasn't,
+			// always switching between them would never end.
+			return true;
+		}
+		
+		LodBufferContainer container = renderSection.renderBufferContainer;
+		if (container == null)
+		{
+			// it isn't known yet what this section looks like
+			return false;
+		}
+		
+		boolean childrenAlreadyLoaded = true;
+		for (int i = 0; i < 4 && childrenAlreadyLoaded; i++)
+		{
+			childrenAlreadyLoaded = this.recentSections.contains(DhSectionPos.getChildByIndex(renderSection.pos, i));
+		}
+		if (childrenAlreadyLoaded)
+		{
+			return true;
+		}
+		
+		// negative if it was never visible
+		int framesSinceVisible = this.renderedFrameCount - container.lastVisibleFrame;
+		return framesSinceVisible >= 0
+			&& framesSinceVisible <= VISIBLE_FRAME_COUNT
+			&& ZoomDetail.needsMoreDetail(container, this.tickZoom);
+	}
+	
 	/** @return true if the node at this position has uploaded its render data */
 	private boolean onDetailLevelTooLow(
 		@NotNull DhBlockPos2D playerPos, 
@@ -845,7 +1000,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		// create the node
 		if (quadNode == null)
 		{
-			rootNode.setValue(sectionPos, new LodRenderSection(sectionPos, this, this.level, this.fullDataSourceProvider));
+			rootNode.setValue(sectionPos, this.createRenderSection(sectionPos));
 			quadNode = rootNode.getNode(sectionPos);
 		}
 		if (quadNode == null)
@@ -854,6 +1009,38 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		}
 		
 		return quadNode;
+	}
+	
+	/** uses the old terrain if the section was removed a short time ago */
+	private LodRenderSection createRenderSection(long pos)
+	{
+		LodRenderSection renderSection = new LodRenderSection(pos, this, this.level, this.fullDataSourceProvider);
+		RecentSectionCache.Entry<LodBufferContainer> recentEntry = this.recentSections.take(pos);
+		if (recentEntry != null)
+		{
+			if (recentEntry.value.isIncompatibleWith(OverrideInjector.INSTANCE.get(AbstractDhApiRenderDefinition.class)))
+			{
+				recentEntry.value.close();
+			}
+			else
+			{
+				renderSection.setBufferContainer(recentEntry.value, recentEntry.coverage);
+			}
+		}
+		return renderSection;
+	}
+	/** the terrain is kept for a while, the player will often need it again */
+	private void removeRenderSection(LodRenderSection renderSection)
+	{
+		renderSection.setRenderingEnabled(false);
+		
+		long coverage = renderSection.coverage;
+		LodBufferContainer container = renderSection.takeBufferContainer();
+		if (container != null)
+		{
+			this.recentSections.add(renderSection.pos, container, coverage, container.getByteCount(), System.currentTimeMillis());
+		}
+		renderSection.close();
 	}
 	
 	private void recursivelyDisableChildNodes(@NotNull QuadNode<LodRenderSection> quadNode)
@@ -918,6 +1105,10 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 					renderSection.renderDataDirty = true;
 				}
 			}
+			else
+			{
+				this.recentSections.remove(pos);
+			}
 		}
 		this.sectionsToReload.addAll(positionsToRequeue);
 	}
@@ -930,8 +1121,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		}
 		
 		PlayerMotion motion = this.tickMotion;
-		// the zoom can change during the sort
-		CameraZoom zoom = CameraZoom.INSTANCE.copy();
+		CameraZoom zoom = this.tickZoom;
 		boolean zoomedIn = (zoom.magnification > CameraZoom.NOT_ZOOMED_MAGNIFICATION);
 		
 		ArrayList<LodRenderSection> loadSectionList = new ArrayList<>(nodesNeedingLoading);
@@ -971,6 +1161,12 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			
 			if (zoomedIn)
 			{
+				// what looks the coarsest first
+				if (a.zoomPriority != b.zoomPriority)
+				{
+					return Double.compare(b.zoomPriority, a.zoomPriority);
+				}
+				
 				// zoom cone LODs first
 				double aBlockRadius = DhSectionPos.getBlockWidth(a.pos) * (Math.sqrt(2.0) / 2.0);
 				double bBlockRadius = DhSectionPos.getBlockWidth(b.pos) * (Math.sqrt(2.0) / 2.0);
@@ -979,27 +1175,6 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 				if (aInZoom != bInZoom)
 				{
 					return aInZoom ? -1 : 1;
-				}
-				
-				if (aInZoom && zoom.hasCrosshairTarget)
-				{
-					// nearest the crosshair target first
-					int aTargetBlockDistance = DhSectionPos.getChebyshevSignedBlockDistance(aParentSectionPos, (int) zoom.crosshairTargetBlockPosX, (int) zoom.crosshairTargetBlockPosZ);
-					int bTargetBlockDistance = DhSectionPos.getChebyshevSignedBlockDistance(bParentSectionPos, (int) zoom.crosshairTargetBlockPosX, (int) zoom.crosshairTargetBlockPosZ);
-					if (aTargetBlockDistance != bTargetBlockDistance)
-					{
-						return Integer.compare(aTargetBlockDistance, bTargetBlockDistance);
-					}
-				}
-				else if (aInZoom)
-				{
-					// nearest the screen center first
-					double aAngle = zoom.getAngleFromLookDirection(playerPos.x, playerPos.z, aCenterBlockPosX, aCenterBlockPosZ, aBlockRadius);
-					double bAngle = zoom.getAngleFromLookDirection(playerPos.x, playerPos.z, bCenterBlockPosX, bCenterBlockPosZ, bBlockRadius);
-					if (aAngle != bAngle)
-					{
-						return Double.compare(aAngle, bAngle);
-					}
 				}
 			}
 			
@@ -1027,25 +1202,40 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			return Double.compare(aBlockDistance, bBlockDistance); // smaller numbers first
 		});
 		
-		// only hand out what the threads can start before the next tick
-		int completedCount = executor.getCompletedTaskCount();
-		int maxLoadingCount = executor.getPoolSize() + (completedCount - this.lastCompletedRenderLoadCount);
-		this.lastCompletedRenderLoadCount = completedCount;
-		
-		int loadingCount = executor.getQueueSize() + executor.getRunningTaskCount();
-		int queuedCount = 0;
-		for (int i = 0; i < loadSectionList.size() && loadingCount + queuedCount < maxLoadingCount; i++)
+		synchronized (this.waitingLoadQueue)
 		{
-			LodRenderSection renderSection = loadSectionList.get(i);
-			if (!renderSection.gpuUploadInProgress() 
-				&& !renderSection.gpuUploadComplete()
-				&& renderSection.uploadRenderDataToGpuAsync())
-			{
-				queuedCount++;
-			}
+			this.waitingLoadQueue.clear();
+			this.waitingLoadQueue.addAll(loadSectionList);
+		}
+		this.startWaitingLoads();
+	}
+	/** 
+	 * Only hands out what the threads can start right away, that way the order can still be changed by the next tick. <br>
+	 * Can be called by any thread.
+	 */
+	void startWaitingLoads()
+	{
+		PriorityTaskPicker.Executor executor = ThreadPoolUtil.getRenderLoadingExecutor();
+		if (executor == null)
+		{
+			return;
 		}
 		
-		this.waitingRenderLoadCount = (loadSectionList.size() - queuedCount) + this.tickNodeHolder.getWaitingForParentCount();
+		int maxLoadingCount = executor.getPoolSize() + MAX_QUEUED_LOAD_COUNT;
+		synchronized (this.waitingLoadQueue)
+		{
+			while (!this.waitingLoadQueue.isEmpty()
+				&& executor.getQueueSize() + executor.getRunningTaskCount() < maxLoadingCount)
+			{
+				LodRenderSection renderSection = this.waitingLoadQueue.poll();
+				if (!renderSection.gpuUploadInProgress() 
+					&& !renderSection.gpuUploadComplete())
+				{
+					renderSection.uploadRenderDataToGpuAsync();
+				}
+			}
+			this.waitingRenderLoadCount = this.waitingLoadQueue.size() + this.tickNodeHolder.getWaitingForParentCount();
+		}
 	}
 	
 	//endregion
@@ -1547,6 +1737,18 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	public byte calcExpectedDetailLevel(DhBlockPos2D playerPos, int targetBlockPosX, int targetBlockPosZ)
 	{ return this.calcExpectedDetailLevel(playerPos, DhSectionPos.encodeContaining(DhSectionPos.SECTION_BLOCK_DETAIL_LEVEL, new DhBlockPos(targetBlockPosX, 0, targetBlockPosZ)), targetBlockPosX, targetBlockPosZ, 0.0); }
 	
+	/** @return the section detail level that's needed if the camera isn't zoomed in */
+	private byte calcUnzoomedSectionDetailLevel(DhBlockPos2D playerPos, long sectionPos)
+	{
+		int blockPosX = DhSectionPos.getCenterBlockPosX(sectionPos);
+		int blockPosZ = DhSectionPos.getCenterBlockPosZ(sectionPos);
+		double blockDistance = this.tickMotion.isMoving
+			? this.tickMotion.getUpcomingDistance(playerPos, blockPosX, blockPosZ)
+			: playerPos.dist(blockPosX, blockPosZ);
+		int detailLevel = Math.min(this.calcDetailLevelFromDistance(blockDistance), this.minRootRenderDetailLevel);
+		return (byte) (detailLevel + DhSectionPos.SECTION_MINIMUM_DETAIL_LEVEL);
+	}
+	
 	private byte calcExpectedDetailLevel(DhBlockPos2D playerPos, long targetSectionPos, int targetBlockPosX, int targetBlockPosZ, double targetBlockRadius)
 	{
 		double blockDistance = playerPos.dist(targetBlockPosX, targetBlockPosZ);
@@ -1559,10 +1761,11 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		{
 			// LODs visible through a zoomed in camera appear closer than they actually are,
 			// using the magnified distance gives them the detail they'd have if the player walked up to them
-			if (CameraZoom.INSTANCE.magnification > CameraZoom.NOT_ZOOMED_MAGNIFICATION
-				&& CameraZoom.INSTANCE.coneIntersectsCircle(playerPos.x, playerPos.z, targetBlockPosX, targetBlockPosZ, targetBlockRadius))
+			CameraZoom zoom = this.tickZoom;
+			if (zoom.magnification > CameraZoom.NOT_ZOOMED_MAGNIFICATION
+				&& zoom.coneIntersectsCircle(playerPos.x, playerPos.z, targetBlockPosX, targetBlockPosZ, targetBlockRadius))
 			{
-				blockDistance /= CameraZoom.INSTANCE.magnification;
+				blockDistance /= zoom.magnification;
 				
 				EDhApiMaxHorizontalResolution maxHorizontalResolution = Config.Client.Advanced.Graphics.Quality.maxHorizontalResolution.get();
 				return this.calcDetailLevelFromDistance(blockDistance, maxHorizontalResolution.detailLevel);
@@ -1650,6 +1853,8 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 					}
 				}
 			}
+			
+			this.recentSections.clear();
 			
 			LOGGER.info("Render data cleared, please wait a moment for everything to reload...");
 		}
@@ -1772,11 +1977,13 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	public void close()
 	{
 		//LOGGER.info("Shutting down LodQuadTree...");
+		this.closed = true;
 		
 		DEBUG_RENDERER.unregister(this, Config.Client.Advanced.Debugging.DebugWireframe.showQuadTreeRenderStatus);
 		Config.Common.WorldGenerator.generatorPlan.removeListener(this);
 		
 		this.fullDataRetrievalQueueThread.shutdownNow();
+		this.earlyTickThread.shutdown();
 		
 		
 		ThreadPoolExecutor mainCleanupExecutor = ThreadPoolUtil.getCleanupExecutor();
@@ -1799,6 +2006,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 						quadNode.value = null;
 					}
 				}
+				this.recentSections.clear();
 			}
 			finally
 			{

@@ -60,6 +60,7 @@ import java.awt.*;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -110,6 +111,18 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 	 * Only used by the thread that ticks the tree. 
 	 */
 	long shownCoverage = 0L;
+	/** 
+	 * True if this section was replaced by its children just because the camera is zoomed in. <br>
+	 * Only used by the thread that ticks the tree. 
+	 */
+	boolean splitForZoom = false;
+	/** 
+	 * Higher numbers are loaded first, 0 if this section is needed without zooming in as well. <br>
+	 * Only used by the thread that ticks the tree. 
+	 */
+	double zoomPriority = 0.0;
+	
+	private volatile boolean closed = false;
 	
 	public static final int COVERAGE_WIDTH = 8;
 	public static final long FULL_COVERAGE = -1L;
@@ -126,6 +139,13 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 	 * unnecessary tasks from the executor.
 	 */
 	private Runnable getAndBuildRenderDataRunnable = null;
+	
+	/** 
+	 * Each upload needs its own buffers until the render thread is done with them,
+	 * without a limit thousands could be waiting at the same time.
+	 */
+	private static final int MAX_WAITING_UPLOAD_COUNT = 24;
+	private static final AtomicInteger WAITING_UPLOAD_COUNT = new AtomicInteger(0);
 	
 	
 	
@@ -160,7 +180,8 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 	/** @return true if the upload started, false if it wasn't able to for any reason */
 	public synchronized boolean uploadRenderDataToGpuAsync()
 	{
-		if (this.getAndBuildRenderDataFutureRef.get() != null)
+		if (this.closed
+			|| this.getAndBuildRenderDataFutureRef.get() != null)
 		{
 			// don't accidentally queue multiple uploads at the same time
 			return false;
@@ -219,22 +240,34 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 						LodMeshBounds bounds = lodQuadBuilder.makeBounds(1 << (DhSectionPos.getDetailLevel(this.pos) - DhSectionPos.SECTION_MINIMUM_DETAIL_LEVEL));
 						
 						// uploading will primarily happen on the render thread
-						this.uploadToGpuAsync(future, opaqueBuffers, transparentBuffers, withoutSsaoBuffers, bounds, lodQuadBuilder.getVertexFormat())
-							// Join is used to prevent queuing up potentially thousands of
-							// upload tasks (each requiring their own staging buffer)
-							// causing an explosion of pooled memory use.
-							// This may slow down loading times slightly,
-							// but in James' testing CPU usage was still quite high
-							// so it shouldn't be a big speed loss for the lower memory cost.
-							.join();
+						int waitingUploadCount = WAITING_UPLOAD_COUNT.incrementAndGet();
+						CompletableFuture<?> uploadFuture = this.uploadToGpuAsync(future, opaqueBuffers, transparentBuffers, withoutSsaoBuffers, bounds, lodQuadBuilder.getVertexFormat())
+							.handle((bufferContainer, e) ->
+							{
+								WAITING_UPLOAD_COUNT.decrementAndGet();
+								
+								opaqueCheckout.close();
+								transparentCheckout.close();
+								withoutSsaoCheckout.close();
+								
+								// the future is passed in separately (IE not using the local var) 
+								// to prevent any possible race condition null pointers
+								if (e != null)
+								{
+									future.completeExceptionally(e);
+								}
+								else
+								{
+									future.complete(null);
+								}
+								return null;
+							});
+						
+						// The next section can be built while this one is waiting for the next frame,
+						// unless the render thread can't keep up.
+						if (waitingUploadCount > MAX_WAITING_UPLOAD_COUNT)
 						{
-							opaqueCheckout.close();
-							transparentCheckout.close();
-							withoutSsaoCheckout.close();
-							
-							// the future is passed in separately (IE not using the local var) 
-							// to prevent any possible race condition null pointers
-							future.complete(null);
+							uploadFuture.join();
 						}
 					}
 				}
@@ -242,6 +275,11 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 				{
 					LOGGER.error("Unexpected issue creating render data for pos: ["+DhSectionPos.toString(this.pos)+"], error: ["+e.getMessage()+"].", e);
 					future.completeExceptionally(e);
+				}
+				finally
+				{
+					// waiting for the next tick would leave this thread idle 
+					this.quadTree.startWaitingLoads();
 				}
 			};
 			executor.execute(this.getAndBuildRenderDataRunnable);
@@ -479,7 +517,8 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 			transparentBuffers,
 			withoutSsaoBuffers,
 			vertexFormat);
-		uploadFuture.whenComplete((bufferContainer, e) ->
+		// the returned future has to finish after the new container is in use
+		return uploadFuture.whenComplete((bufferContainer, e) ->
 		{
 			try
 			{
@@ -500,6 +539,7 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 				}
 				
 				if (parentFuture.isCancelled()
+					|| this.closed
 					// Should fix a bug where a renderer switch happens at just the wrong time.
 					|| bufferContainer.isIncompatibleWith(OverrideInjector.INSTANCE.get(AbstractDhApiRenderDefinition.class)))
 				{
@@ -517,8 +557,13 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 				
 				// close the old container
 				LodBufferContainer oldContainer = this.renderBufferContainer;
-				this.renderBufferContainer = bufferContainer.buffersUploaded ? bufferContainer : null;
+				if (oldContainer != null)
+				{
+					// it covers the same area
+					bufferContainer.lastVisibleFrame = oldContainer.lastVisibleFrame;
+				}
 				this.coverage = bufferContainer.buffersUploaded ? this.pendingCoverage : 0L;
+				this.renderBufferContainer = bufferContainer.buffersUploaded ? bufferContainer : null;
 				if (oldContainer != null)
 				{
 					oldContainer.close();
@@ -526,14 +571,22 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 				
 				// upload complete
 				this.renderDataDirty = false;
+				
+				if (this.closed)
+				{
+					// closed while the container was replaced
+					this.closeBufferContainer();
+				}
+				else if (oldContainer == null)
+				{
+					this.quadTree.onSectionLoaded();
+				}
 			}
 			catch (Exception finishEx)
 			{
 				LOGGER.error("Unexpected buffer finish exception: ["+finishEx.getMessage()+"]", finishEx);
 			}
 		});
-		
-		return uploadFuture;
 	}
 	
 	//endregion render data uploading
@@ -608,9 +661,44 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 				;
 	}
 	
+	/** 
+	 * Should be called directly before this section is closed.
+	 * @return null if there's nothing that can be used again 
+	 */
+	@Nullable
+	LodBufferContainer takeBufferContainer()
+	{
+		LodBufferContainer container = this.renderBufferContainer;
+		if (container == null
+			|| !container.buffersUploaded
+			|| this.renderDataDirty
+			|| this.gpuUploadInProgress())
+		{
+			return null;
+		}
+		this.renderBufferContainer = null;
+		return container;
+	}
+	/** The opposite of {@link LodRenderSection#takeBufferContainer} */
+	void setBufferContainer(LodBufferContainer container, long coverage)
+	{
+		this.coverage = coverage;
+		this.renderBufferContainer = container;
+	}
+	private void closeBufferContainer()
+	{
+		LodBufferContainer oldContainer = this.renderBufferContainer;
+		this.renderBufferContainer = null;
+		if (oldContainer != null)
+		{
+			oldContainer.close();
+		}
+	}
+	
 	@Override
 	public void close()
 	{
+		this.closed = true;
 		DEBUG_RENDERER.unregister(this, Config.Client.Advanced.Debugging.DebugWireframe.showRenderSectionStatus);
 		
 		if (Config.Client.Advanced.Debugging.DebugWireframe.showRenderSectionStatus.get())
@@ -649,13 +737,7 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 		
 		
 		this.setRenderingEnabled(false);
-		LodBufferContainer oldContainer = this.renderBufferContainer;
-		this.renderBufferContainer = null;
-		if (oldContainer != null)
-		{
-			oldContainer.close();
-		}
-		
+		this.closeBufferContainer();
 	}
 	
 	//endregion base methods

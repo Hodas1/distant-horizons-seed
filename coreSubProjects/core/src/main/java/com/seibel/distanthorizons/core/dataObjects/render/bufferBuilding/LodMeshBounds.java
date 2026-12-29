@@ -17,6 +17,7 @@
 
 package com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding;
 
+import com.seibel.distanthorizons.core.dataObjects.render.ColumnRenderSource;
 import com.seibel.distanthorizons.core.enums.EDhDirection;
 
 import java.util.ArrayList;
@@ -36,6 +37,8 @@ public final class LodMeshBounds
 	public static final int GROUP_COUNT = DIRECTION_COUNT + 1;
 	public static final int ALL_GROUPS = (1 << GROUP_COUNT) - 1;
 	
+	/** number of columns per section in one direction */
+	public static final int COLUMNS = ColumnRenderSource.WIDTH;
 	/** number of parts per section in one direction */
 	public static final int OCCLUDER_CELLS = 4;
 	public static final int NO_OCCLUDER = Integer.MIN_VALUE;
@@ -46,6 +49,10 @@ public final class LodMeshBounds
 	
 	/** Nothing in this mesh is higher */
 	public int maxY = 0;
+	/** the surface is never below this, caves aren't included */
+	public int minSurfaceY = 0;
+	/** how much the surface goes up or down between two columns, in blocks per block */
+	public float averageSlope = 0.0f;
 	/** 
 	 * Each part of the section is solid up to this height. <br> 
 	 * {@link LodMeshBounds#NO_OCCLUDER} if there may be a way through. 
@@ -117,6 +124,43 @@ public final class LodMeshBounds
 	{
 		int height = (quad.direction.axis == EDhDirection.Axis.Y) ? 0 : quad.widthNorthSouthOrHeight;
 		this.maxY = Math.max(this.maxY, quad.y + height);
+	}
+	/**
+	 * @param topY the highest face of each column, {@link LodMeshBounds#NO_OCCLUDER} if there isn't one
+	 * @param columnWidth in blocks
+	 */
+	void setSurface(int[] topY, int columnWidth)
+	{
+		int minSurfaceY = Integer.MAX_VALUE;
+		long totalDifference = 0L;
+		int count = 0;
+		for (int x = 0; x < COLUMNS; x++)
+		{
+			for (int z = 0; z < COLUMNS; z++)
+			{
+				int y = topY[x * COLUMNS + z];
+				if (y == NO_OCCLUDER)
+				{
+					continue;
+				}
+				minSurfaceY = Math.min(minSurfaceY, y);
+				
+				int previousX = (x > 0) ? topY[(x - 1) * COLUMNS + z] : NO_OCCLUDER;
+				int previousZ = (z > 0) ? topY[x * COLUMNS + z - 1] : NO_OCCLUDER;
+				if (previousX != NO_OCCLUDER)
+				{
+					totalDifference += Math.abs(y - previousX);
+					count++;
+				}
+				if (previousZ != NO_OCCLUDER)
+				{
+					totalDifference += Math.abs(y - previousZ);
+					count++;
+				}
+			}
+		}
+		this.minSurfaceY = (minSurfaceY == Integer.MAX_VALUE) ? this.maxY : Math.min(minSurfaceY, this.maxY);
+		this.averageSlope = (count == 0) ? 0.0f : (float) totalDifference / count / columnWidth;
 	}
 	/** block models can be larger than their block */
 	void includeModel(BufferQuad quad) { this.maxY = Math.max(this.maxY, quad.y + 2); }

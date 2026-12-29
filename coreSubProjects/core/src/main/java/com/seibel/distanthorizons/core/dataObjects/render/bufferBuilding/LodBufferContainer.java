@@ -82,6 +82,11 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 	public LodMeshBounds bounds = null;
 	/** Which faces of {@link LodBufferContainer#bounds} have to be drawn during the current render pass */
 	public int visibleGroups = LodMeshBounds.ALL_GROUPS;
+	/** 
+	 * The last frame where at least a part of this could be seen. 
+	 * @see com.seibel.distanthorizons.core.render.QuadTree.LodQuadTree#renderedFrameCount 
+	 */
+	public volatile int lastVisibleFrame = Integer.MIN_VALUE;
 
 	/** this container's part of the F3 totals */
 	private long byteCount = 0;
@@ -144,6 +149,9 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 	@Override public int getLodPosZ() { return DhSectionPos.getZ(this.pos); }
 	
 	@Override public DhApiVec3i getMinCornerBlockPos() { return this.minCornerBlockPos; }
+	
+	/** VRAM use */
+	public long getByteCount() { return this.byteCount; }
 	
 	public boolean isIncompatibleWith(AbstractDhApiRenderDefinition renderDefinition)
 	{

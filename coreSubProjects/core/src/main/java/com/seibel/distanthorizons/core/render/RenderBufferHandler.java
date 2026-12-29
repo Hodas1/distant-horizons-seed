@@ -350,9 +350,14 @@ public class RenderBufferHandler implements AutoCloseable
 			// don't waste time in places where nothing is hidden, IE when flying high above the ground 
 			this.framesUntilHorizonCheck = (hiddenCount == 0) ? FRAMES_BETWEEN_HORIZON_CHECKS : 0;
 		}
+		int frame = isShadowPass ? 0 : ++this.lodQuadTree.renderedFrameCount;
 		for (int i = 0; i < this.tempBufferList.size(); i++)
 		{
 			LodBufferContainer bufferContainer = this.tempBufferList.get(i);
+			if (!isShadowPass)
+			{
+				bufferContainer.lastVisibleFrame = frame;
+			}
 			bufferContainer.visibleGroups = (skipHiddenTerrain && bufferContainer.bounds != null)
 				? bufferContainer.bounds.getVisibleGroups(
 					cameraX - bufferContainer.minCornerBlockPos.x,
@@ -362,6 +367,10 @@ public class RenderBufferHandler implements AutoCloseable
 			this.loadedNearToFarBuffers.add(bufferContainer);
 		}
 		this.tempBufferList.clear();
+		if (!isShadowPass)
+		{
+			this.lodQuadTree.onFrameRendered();
+		}
 		
 		// near to far sorting is needed for transparent rendering (drawn far to near)
 		this.sortCameraBlockX = renderParams.exactCameraPosition.x;

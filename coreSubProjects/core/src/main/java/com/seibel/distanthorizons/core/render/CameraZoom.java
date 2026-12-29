@@ -6,6 +6,7 @@ import com.seibel.distanthorizons.core.api.internal.rendering.DhRenderState;
 import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.util.math.DhMat4f;
+import com.seibel.distanthorizons.core.util.math.DhVec3d;
 import com.seibel.distanthorizons.core.util.math.DhVec3f;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftRenderWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
@@ -56,6 +57,18 @@ public class CameraZoom
 	
 	/** how far along the look direction the zoomed camera can see the level */
 	public double maxViewDistanceInBlocks;
+	
+	/** how many pixels something is wide or high if it's as large as its distance to the camera */
+	public double pixelsPerTangent;
+	/** half of the screen's width at a distance of 1 */
+	public double tanHalfFovX = 1.0;
+	/** half of the screen's height at a distance of 1 */
+	public double tanHalfFovY = 1.0;
+	/** how steep the camera looks up, negative for down */
+	public double lookSlope;
+	public double cameraX;
+	public double cameraY;
+	public double cameraZ;
 
 	/** where the crosshair hits the LODs */
 	public double crosshairTargetBlockPosX;
@@ -186,7 +199,8 @@ public class CameraZoom
 		}
 		int levelMinY = clientLevelWrapper.getMinHeight();
 		int levelMaxY = levelMinY + clientLevelWrapper.getMaxHeight();
-		double cameraY = MC_RENDER.getCameraExactPosition().y;
+		DhVec3d cameraPos = MC_RENDER.getCameraExactPosition();
+		double cameraY = cameraPos.y;
 
 		double lookPitchInRadians = Math.atan2(lookAtVector.y, lookLengthXZ);
 		double halfVerticalFovInRadians = Math.atan(1.0 / projectionYScale);
@@ -210,6 +224,14 @@ public class CameraZoom
 			magnification, coneTanHalfAngle,
 			lookAtVector.x / lookLengthXZ, lookAtVector.z / lookLengthXZ,
 			maxViewDistanceInBlocks);
+		
+		this.pixelsPerTangent = MC_RENDER.getTargetFramebufferViewportHeight() / 2.0 * projectionYScale;
+		this.tanHalfFovX = 1.0 / projectionXScale;
+		this.tanHalfFovY = 1.0 / projectionYScale;
+		this.lookSlope = lookAtVector.y / lookLengthXZ;
+		this.cameraX = cameraPos.x;
+		this.cameraY = cameraPos.y;
+		this.cameraZ = cameraPos.z;
 	}
 	
 	private void set(CameraZoom that)
@@ -218,6 +240,13 @@ public class CameraZoom
 		this.crosshairTargetBlockPosX = that.crosshairTargetBlockPosX;
 		this.crosshairTargetBlockPosZ = that.crosshairTargetBlockPosZ;
 		this.hasCrosshairTarget = that.hasCrosshairTarget;
+		this.pixelsPerTangent = that.pixelsPerTangent;
+		this.tanHalfFovX = that.tanHalfFovX;
+		this.tanHalfFovY = that.tanHalfFovY;
+		this.lookSlope = that.lookSlope;
+		this.cameraX = that.cameraX;
+		this.cameraY = that.cameraY;
+		this.cameraZ = that.cameraZ;
 	}
 	private void set(double magnification, double coneTanHalfAngle, double lookDirectionX, double lookDirectionZ, double maxViewDistanceInBlocks)
 	{
@@ -226,6 +255,25 @@ public class CameraZoom
 		this.lookDirectionX = lookDirectionX;
 		this.lookDirectionZ = lookDirectionZ;
 		this.maxViewDistanceInBlocks = maxViewDistanceInBlocks;
+	}
+	
+	/** @return true if different terrain than before could be visible */
+	public boolean hasMovedSince(CameraZoom that)
+	{
+		if ((this.magnification > NOT_ZOOMED_MAGNIFICATION) != (that.magnification > NOT_ZOOMED_MAGNIFICATION))
+		{
+			return true;
+		}
+		if (this.magnification <= NOT_ZOOMED_MAGNIFICATION)
+		{
+			return false;
+		}
+		
+		// a small part of the screen
+		double maxTurn = this.tanHalfFovX * 0.1;
+		return Math.abs(this.tanHalfFovX - that.tanHalfFovX) > maxTurn
+			|| Math.abs((this.lookDirectionX * that.lookDirectionZ) - (this.lookDirectionZ * that.lookDirectionX)) > maxTurn
+			|| Math.abs(this.lookSlope - that.lookSlope) > maxTurn;
 	}
 	
 	/** Sets the crosshair target from DH's depth at the center of the screen */
