@@ -47,11 +47,13 @@ public class DhDebugScreenEntry implements net.minecraft.client.gui.components.d
 	 * MC 26.4 removed {@link DebugScreenDisplayer}'s <code>addLine</code>, all lines must now be in a group. <br>
 	 * {@link DebugGroup}'s constructor is protected, hence the anonymous subclass.
 	 */
-	private static final DebugGroup DH_DEBUG_GROUP = new DebugGroup(Component.literal(ModInfo.READABLE_NAME), OptionalInt.empty(), Optional.empty()) {};
+	static final DebugGroup DH_DEBUG_GROUP = new DebugGroup(Component.literal(ModInfo.READABLE_NAME), OptionalInt.empty(), Optional.empty()) {};
 	#endif
 
 	public static void register()
 	{
+		SeedDebugScreenEntry.register();
+		
 		#if MC_VER <= MC_1_21_11
 		// This method is private, so its access will need to be widened
 		DebugScreenEntries.register(

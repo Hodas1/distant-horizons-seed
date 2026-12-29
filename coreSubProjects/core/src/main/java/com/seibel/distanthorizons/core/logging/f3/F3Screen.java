@@ -45,6 +45,8 @@ import com.seibel.distanthorizons.coreapi.ModInfo;
 import com.seibel.distanthorizons.coreapi.util.StringUtil;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 
+import org.jetbrains.annotations.Nullable;
+
 import java.text.NumberFormat;
 import java.util.*;
 
@@ -108,17 +110,6 @@ public class F3Screen
 		if (ModInfo.IS_DEV_BUILD)
 		{
 			messageList.add("Build: " + StringUtil.shortenString(ModJarInfo.Git_Commit, 8) + " (" + ModJarInfo.Git_Branch + ")");
-		}
-		
-		// seed
-		if (Config.Client.Advanced.Debugging.F3Screen.showSeed.get())
-		{
-			ISeedWorldProvider seedWorldProvider = SingletonInjector.INSTANCE.get(ISeedWorldProvider.class);
-			OptionalLong seed = (seedWorldProvider != null) ? seedWorldProvider.getCurrentSeed() : OptionalLong.empty();
-			if (seed.isPresent())
-			{
-				messageList.add("Seed: "+y+seed.getAsLong()+cf);
-			}
 		}
 		
 		// render validation error
@@ -259,6 +250,21 @@ public class F3Screen
 		}
 	}
 	
-	
+	/** 
+	 * Separate since Minecraft 1.21.9 and newer hide {@link F3Screen#addStringToDisplay} by default. 
+	 * @return null if the seed isn't known or shouldn't be shown 
+	 */
+	@Nullable
+	public static String getSeedLine()
+	{
+		if (!Config.Client.Advanced.Debugging.F3Screen.showSeed.get())
+		{
+			return null;
+		}
+		
+		ISeedWorldProvider seedWorldProvider = SingletonInjector.INSTANCE.get(ISeedWorldProvider.class);
+		OptionalLong seed = (seedWorldProvider != null) ? seedWorldProvider.getCurrentSeed() : OptionalLong.empty();
+		return seed.isPresent() ? "Seed: " + seed.getAsLong() : null;
+	}
 	
 }

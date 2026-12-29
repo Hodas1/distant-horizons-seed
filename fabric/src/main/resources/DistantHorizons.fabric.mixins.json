@@ -22,6 +22,7 @@
     "client.MixinClientLevel",
     "client.MixinClientPacketListener",
     "client.MixinDebugScreenOverlay",
+    "client.MixinDebugScreenEntryList",
     "client.MixinFogRenderer",
     "client.MixinGameRenderer",
     "client.MixinImmersivePortalsRenderStates",

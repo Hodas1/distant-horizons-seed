@@ -18,6 +18,12 @@ public class MixinDebugScreenOverlay
 	{
 		List<String> messages = cir.getReturnValue();
 		F3Screen.addStringToDisplay(messages);
+		
+		String seedLine = F3Screen.getSeedLine();
+		if (seedLine != null)
+		{
+			messages.add(seedLine);
+		}
 	}
 	#else
 	// handled by DhDebugScreenEntry for MC versions after 1.21.10
