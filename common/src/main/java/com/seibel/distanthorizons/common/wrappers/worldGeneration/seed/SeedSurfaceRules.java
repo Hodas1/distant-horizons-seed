@@ -53,7 +53,7 @@ public class SeedSurfaceRules
 	 */
 	private static final Set<String> HIDDEN_FEATURES = new HashSet<>(Arrays.asList(
 		"amethyst_geode", "large_dripstone", "dripstone_cluster", "pointed_dripstone",
-		"fossil_lower", "fossil_upper", "monster_room", "monster_room_deep", "lake_lava_underground", "underwater_magma",
+		"fossil_lower", "fossil_upper", "monster_room", "monster_room_deep", "underwater_magma",
 		"ore_diamond", "ore_diamond_buried", "ore_diamond_large", "ore_diamond_medium",
 		"ore_gold", "ore_gold_lower", "ore_iron_middle", "ore_iron_small", "ore_lapis", "ore_lapis_buried", 
 		"ore_redstone", "ore_redstone_lower", "ore_tuff", "ore_clay", "ore_infested",

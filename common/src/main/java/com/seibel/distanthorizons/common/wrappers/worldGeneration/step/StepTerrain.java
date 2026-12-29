@@ -23,6 +23,7 @@ package com.seibel.distanthorizons.common.wrappers.worldGeneration.step;
  // StepSurface used instead
 #else
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.Objects;
 import java.util.Set;
 
@@ -37,6 +38,7 @@ import it.unimi.dsi.fastutil.objects.ObjectArraySet;
 import net.minecraft.core.Holder;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.levelgen.Heightmap;
 
 #if MC_VER <= MC_1_20_4
 import net.minecraft.world.level.chunk.ChunkStatus;
@@ -51,6 +53,7 @@ import net.minecraft.world.level.levelgen.blending.Blender;
 public final class StepTerrain extends AbstractWorldGenStep
 {
 	private static final ChunkStatus STATUS = ChunkStatus.TERRAIN;
+	private static final Heightmap.Types[] TERRAIN_HEIGHTMAPS = { Heightmap.Types.WORLD_SURFACE_WG, Heightmap.Types.OCEAN_FLOOR_WG };
 	
 	private final DhChunkGenerator dhChunkGen;
 	
@@ -104,8 +107,24 @@ public final class StepTerrain extends AbstractWorldGenStep
 				this.buildTerrain(tParams, worldGenRegion, chunk, possibleBiomes);
 			}
 			SurfaceChunk.onTerrainEnd(chunk);
+			this.createMissingHeightmaps(chunk);
 			
 			chunkWrapper.trySetStatus(STATUS);
+		}
+	}
+	/** 
+	 * MC 26.4 doesn't create these while the terrain is built. <br>
+	 * Otherwise they'd be created when a feature needs them the first time. 
+	 * Trees next to the chunk may already be done at that point, and grass and lakes would be placed on top of them. 
+	 */
+	private void createMissingHeightmaps(ChunkAccess chunk)
+	{
+		for (Heightmap.Types type : TERRAIN_HEIGHTMAPS)
+		{
+			if (!chunk.hasPrimedHeightmap(type))
+			{
+				Heightmap.primeHeightmaps(chunk, EnumSet.of(type));
+			}
 		}
 	}
 	private void buildTerrain(ThreadWorldGenParams tParams, DhLitWorldGenRegion worldGenRegion, ChunkAccess chunk, Set<Holder<Biome>> possibleBiomes)

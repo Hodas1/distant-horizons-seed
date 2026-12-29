@@ -171,6 +171,10 @@ public class SurfaceChunk extends ProtoChunk
 		
 		this.visibleHeight = new VisibleHeight(minY, topY, this.levelHeightAccessor);
 		this.generatingTerrain = true;
+		#if MC_VER <= MC_26_2_0
+		// already created for the biomes, but for the full height
+		this.noiseChunk = null;
+		#endif
 	}
 	
 	/** 
