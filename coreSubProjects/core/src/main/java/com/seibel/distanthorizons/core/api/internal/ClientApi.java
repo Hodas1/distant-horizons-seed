@@ -969,6 +969,18 @@ public class ClientApi
 	//================//
 	//region helper methods
 	
+	/** Should be called once per client tick while connected to a server. */
+	public void updateSeedSearch(IClientLevelWrapper clientLevelWrapper)
+	{
+		AbstractDhWorld world = SharedApi.getAbstractDhWorld();
+		if (world instanceof DhClientWorld
+			&& ((DhClientWorld) world).updateSeedSearch(clientLevelWrapper))
+		{
+			// otherwise the next frame would use the unloaded level
+			clearLevelReferences();
+		}
+	}
+	
 	/** Called when the world is closed so the last rendered level can be garbage collected. */
 	public static void clearLevelReferences()
 	{

@@ -17,9 +17,9 @@
 
 package com.seibel.distanthorizons.common.wrappers.worldGeneration.seed;
 
-#if MC_VER <= MC_26_3_0
+#if !(MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0)
 
-/** older servers send a hash of their seed instead */
+/** only needed where {@link SeedFinder} is supported, or where servers don't send a hash of their seed */
 public class SeedMatcher { }
 
 #else
@@ -49,7 +49,10 @@ import java.util.function.Function;
 /**
  * As of MC 26.4 servers don't send a hash of their seed anymore. <br>
  * Instead the first chunks the server sent are compared with
- * what each of the player's configured seeds would look like there.
+ * what each of the player's configured seeds would look like there. <br><br>
+ *
+ * Also used for the seeds from {@link SeedFinder}, those are right
+ * but the server could still have a different world generation.
  */
 public class SeedMatcher
 {
@@ -65,6 +68,8 @@ public class SeedMatcher
 	private static final double MIN_BIOME_SHARE = 0.85;
 	/** lower since players can build and trees or caves may hide the ground */
 	private static final double MIN_HEIGHT_SHARE = 0.6;
+	/** enough to notice a different world generation, even if there are a lot of buildings */
+	private static final double MIN_HEIGHT_SHARE_OF_FOUND_SEEDS = 0.4;
 	/** more chunks won't help if it's worse than this */
 	private static final double HOPELESS_BIOME_SHARE = 0.5;
 	
@@ -75,6 +80,7 @@ public class SeedMatcher
 	private final List<Long> seeds;
 	private final SeedBiomeTable biomeTable;
 	private final Function<String, InputStream> gameFiles;
+	private final double minHeightShare;
 	private final long startMs = System.currentTimeMillis();
 	
 	private final ArrayList<Candidate> candidates = new ArrayList<>();
@@ -84,12 +90,14 @@ public class SeedMatcher
 	
 	
 	
-	public SeedMatcher(ClientLevel level, List<Long> seeds, SeedBiomeTable biomeTable, Function<String, InputStream> gameFiles)
+	/** @param isFoundSeed true if the seed is from {@link SeedFinder} */
+	public SeedMatcher(ClientLevel level, List<Long> seeds, boolean isFoundSeed, SeedBiomeTable biomeTable, Function<String, InputStream> gameFiles)
 	{
 		this.level = level;
 		this.seeds = seeds;
 		this.biomeTable = biomeTable;
 		this.gameFiles = gameFiles;
+		this.minHeightShare = isFoundSeed ? MIN_HEIGHT_SHARE_OF_FOUND_SEEDS : MIN_HEIGHT_SHARE;
 	}
 	
 	
@@ -178,8 +186,13 @@ public class SeedMatcher
 						int blockX = (chunkX << 4) + x;
 						int blockZ = (chunkZ << 4) + z;
 						int groundTopY = this.findGroundTopY(chunk, blockPos, blockX, blockZ);
-						String biomeName = chunk.getBiome(blockX, groundTopY, blockZ)
-							.unwrapKey().map((key) -> key.identifier().toString()).orElse("");
+						String biomeName = chunk
+							#if MC_VER <= MC_26_3_0
+							.getNoiseBiome(blockX >> 2, groundTopY >> 2, blockZ >> 2)
+							#else
+							.getBiome(blockX, groundTopY, blockZ)
+							#endif
+							.unwrapKey().map((key) -> key#if MC_VER <= MC_1_21_10 .location() #else .identifier() #endif.toString()).orElse("");
 						samples.add(new Sample(blockX, blockZ, groundTopY, biomeName));
 					}
 				}
@@ -196,10 +209,10 @@ public class SeedMatcher
 	private int findGroundTopY(LevelChunk chunk, BlockPos.MutableBlockPos blockPos, int blockX, int blockZ)
 	{
 		int y = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, blockX & 15, blockZ & 15);
-		for (; y > this.level.getMinY(); y--)
+		for (; y > this.level.#if MC_VER < MC_1_21_3 getMinBuildHeight() #else getMinY() #endif; y--)
 		{
 			BlockState blockState = chunk.getBlockState(blockPos.set(blockX, y, blockZ));
-			if (blockState.isSolidRender() && !blockState.is(BlockTags.LEAVES) && !blockState.is(BlockTags.LOGS))
+			if (blockState.isSolidRender(#if MC_VER < MC_1_21_3 this.level, blockPos #endif) && !blockState.is(BlockTags.LEAVES) && !blockState.is(BlockTags.LOGS))
 			{
 				break;
 			}
@@ -249,7 +262,7 @@ public class SeedMatcher
 				}
 			}
 			
-			boolean matches = bestCandidate != null && bestBiomeShare >= MIN_BIOME_SHARE && bestHeightShare >= MIN_HEIGHT_SHARE;
+			boolean matches = bestCandidate != null && bestBiomeShare >= MIN_BIOME_SHARE && bestHeightShare >= this.minHeightShare;
 			LOGGER.info("Compared ["+samples.size()+"] positions with ["+this.candidates.size()+"] configured seeds, "
 				+ "best result: ["+Math.round(bestBiomeShare * 100)+"%] same biomes, ["+Math.round(bestHeightShare * 100)+"%] same heights, "
 				+ (matches ? "the seed matches." : "not enough."));

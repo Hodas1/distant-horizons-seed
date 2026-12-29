@@ -38,6 +38,7 @@ import com.seibel.distanthorizons.core.util.threading.PriorityTaskPicker;
 import com.seibel.distanthorizons.core.util.threading.ThreadPoolUtil;
 import com.seibel.distanthorizons.core.world.AbstractDhWorld;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftClientWrapper;
+import com.seibel.distanthorizons.core.wrapperInterfaces.worldGeneration.ISeedWorldProvider;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.AbstractDhApiRenderDefinition;
 import com.seibel.distanthorizons.coreapi.DependencyInjection.OverrideInjector;
 import com.seibel.distanthorizons.coreapi.ModInfo;
@@ -107,6 +108,17 @@ public class F3Screen
 		if (ModInfo.IS_DEV_BUILD)
 		{
 			messageList.add("Build: " + StringUtil.shortenString(ModJarInfo.Git_Commit, 8) + " (" + ModJarInfo.Git_Branch + ")");
+		}
+		
+		// seed
+		if (Config.Client.Advanced.Debugging.F3Screen.showSeed.get())
+		{
+			ISeedWorldProvider seedWorldProvider = SingletonInjector.INSTANCE.get(ISeedWorldProvider.class);
+			OptionalLong seed = (seedWorldProvider != null) ? seedWorldProvider.getCurrentSeed() : OptionalLong.empty();
+			if (seed.isPresent())
+			{
+				messageList.add("Seed: "+y+seed.getAsLong()+cf);
+			}
 		}
 		
 		// render validation error

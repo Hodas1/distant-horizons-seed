@@ -55,7 +55,9 @@ import com.seibel.distanthorizons.common.wrappers.world.ServerLevelWrapper;
 import net.minecraft.server.level.ServerLevel;
 #endif
 import com.mojang.blaze3d.platform.Monitor;
+import com.seibel.distanthorizons.core.api.internal.ClientApi;
 import com.seibel.distanthorizons.core.config.Config;
+import com.seibel.distanthorizons.core.enums.MinecraftTextFormat;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import com.mojang.datafixers.util.Pair;
@@ -75,12 +77,8 @@ import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapp
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IServerLevelWrapper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-#if MC_VER > MC_26_3_0
 import net.minecraft.client.multiplayer.ClientPacketListener;
-import java.util.Collections;
-import java.util.Map;
-import java.util.WeakHashMap;
-#endif
+import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
@@ -95,13 +93,18 @@ import org.jetbrains.annotations.Nullable;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalLong;
+import java.util.WeakHashMap;
 
 /**
  * Reads the seeds from a text file and creates a {@link SeedGhostServer} when one of them
@@ -174,33 +177,94 @@ public class SeedWorldProvider implements ISeedWorldProvider
 			return OptionalLong.empty();
 		}
 		
-		#if MC_VER > MC_26_3_0
-		return this.seedByConnection.getOrDefault(Minecraft.getInstance().getConnection(), OptionalLong.empty());
-		#else
+		ServerSeed serverSeed = this.getServerSeed();
+		if (serverSeed.terrainSeed != null)
+		{
+			return serverSeed.terrainSeed;
+		}
+		if (serverSeed.foundSeed.isPresent())
+		{
+			// the Overworld wasn't visited yet
+			return serverSeed.foundSeed;
+		}
+		
+		#if MC_VER <= MC_26_3_0
 		long levelHashedSeed = clientLevelWrapper.getHashedSeed();
 		for (long seed : this.readConfig())
 		{
 			if (BiomeManager.obfuscateSeed(seed) == levelHashedSeed)
 			{
-				return OptionalLong.of(seed);
+				serverSeed.hashedSeed = OptionalLong.of(seed);
+				return serverSeed.hashedSeed;
 			}
 		}
-		return OptionalLong.empty();
 		#endif
+		return OptionalLong.empty();
 	}
 	
-	#if MC_VER > MC_26_3_0
-	/** all dimensions of a server use the same seed */
-	private final Map<ClientPacketListener, OptionalLong> seedByConnection = Collections.synchronizedMap(new WeakHashMap<>());
+	/** What is known about the server the player is connected to, all of its dimensions use the same seed. */
+	private static class ServerSeed
+	{
+		/** 
+		 * The seed with the same terrain as the Overworld, empty if there is none. <br> 
+		 * null if the terrain wasn't compared, up to MC 26.3 that's only done for {@link ServerSeed#foundSeed}.
+		 */
+		@Nullable
+		volatile OptionalLong terrainSeed = null;
+		/** from {@link SeedFinder}, the terrain can still be different if the server has its own world generation */
+		volatile OptionalLong foundSeed = OptionalLong.empty();
+		/** only used up to MC 26.3, a seed with the same hash as the server's */
+		volatile OptionalLong hashedSeed = OptionalLong.empty();
+		
+		/** true if the player didn't have {@link ServerSeed#foundSeed} yet */
+		boolean isNewSeed = false;
+		
+		/** weak since levels keep their connection, otherwise neither of them could be garbage collected */
+		WeakReference<ClientLevel> searchLevelRef = new WeakReference<>(null);
+		boolean isSearching = false;
+		List<Long> knownSeeds = Collections.emptyList();
+	}
+	private final Map<ClientPacketListener, ServerSeed> serverSeedByConnection = Collections.synchronizedMap(new WeakHashMap<>());
+	private ServerSeed getServerSeed()
+	{
+		ClientPacketListener connection = Minecraft.getInstance().getConnection();
+		return (connection != null) 
+			? this.serverSeedByConnection.computeIfAbsent(connection, (newConnection) -> new ServerSeed()) 
+			: new ServerSeed();
+	}
+	
+	@Override
+	public OptionalLong getCurrentSeed()
+	{
+		IntegratedServer singleplayerServer = Minecraft.getInstance().getSingleplayerServer();
+		if (singleplayerServer != null)
+		{
+			return (singleplayerServer.overworld() != null) 
+				? OptionalLong.of(singleplayerServer.overworld().getSeed()) 
+				: OptionalLong.empty();
+		}
+		
+		ServerSeed serverSeed = this.getServerSeed();
+		OptionalLong terrainSeed = serverSeed.terrainSeed;
+		return serverSeed.foundSeed.isPresent() ? serverSeed.foundSeed
+			: (terrainSeed != null && terrainSeed.isPresent()) ? terrainSeed
+			: serverSeed.hashedSeed;
+	}
+	
+	#if (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0)
+	private final SeedFinder seedFinder = new SeedFinder();
 	@Nullable
 	private SeedMatcher seedMatcher = null;
 	
 	@Override
 	public boolean isSeedCheckDone(@NotNull IClientLevelWrapper clientLevelWrapper)
 	{
-		ClientPacketListener connection = Minecraft.getInstance().getConnection();
-		if (connection == null
-			|| this.seedByConnection.containsKey(connection)
+		ServerSeed serverSeed = this.getServerSeed();
+		if (serverSeed.terrainSeed != null
+			#if MC_VER <= MC_26_3_0
+			// for the others the hash is compared
+			|| !serverSeed.foundSeed.isPresent()
+			#endif
 			// the terrain of the other dimensions isn't compared, but the seed is still known after changing the dimension
 			|| getDimension(clientLevelWrapper) != Level.OVERWORLD)
 		{
@@ -212,28 +276,96 @@ public class SeedWorldProvider implements ISeedWorldProvider
 			ClientLevel level = (ClientLevel) clientLevelWrapper.getWrappedMcObject();
 			if (this.seedMatcher == null || this.seedMatcher.getLevel() != level)
 			{
-				List<Long> seeds = this.readConfig();
+				boolean isFoundSeed = serverSeed.foundSeed.isPresent();
+				List<Long> seeds = isFoundSeed ? Collections.singletonList(serverSeed.foundSeed.getAsLong()) : this.readConfig();
 				if (seeds.isEmpty())
 				{
-					this.seedByConnection.put(connection, OptionalLong.empty());
+					serverSeed.terrainSeed = OptionalLong.empty();
 					return true;
 				}
-				this.seedMatcher = new SeedMatcher(level, seeds, new SeedBiomeTable(createBiomeBoxes()), SeedWorldProvider::openGameFile);
+				this.seedMatcher = new SeedMatcher(level, seeds, isFoundSeed, new SeedBiomeTable(createBiomeBoxes()), SeedWorldProvider::openGameFile);
 			}
 			
 			if (!this.seedMatcher.update())
 			{
 				return false;
 			}
-			this.seedByConnection.put(connection, this.seedMatcher.getSeed());
+			serverSeed.terrainSeed = this.seedMatcher.getSeed();
+			
+			if (serverSeed.isNewSeed && !serverSeed.terrainSeed.isPresent())
+			{
+				LOGGER.info("This server has its own world generation, its seed won't be used.");
+				this.disableInConfig(serverSeed.foundSeed.getAsLong());
+			}
 		}
 		catch (Exception e)
 		{
 			LOGGER.error("Unable to find out if one of the seeds from ["+CONFIG_FILE_NAME+"] matches, error: ["+e.getMessage()+"].", e);
-			this.seedByConnection.put(connection, OptionalLong.empty());
+			serverSeed.terrainSeed = OptionalLong.empty();
 		}
 		this.seedMatcher = null;
 		return true;
+	}
+	
+	@Override
+	public boolean updateSeedSearch(@NotNull IClientLevelWrapper clientLevelWrapper)
+	{
+		Minecraft minecraft = Minecraft.getInstance();
+		ClientLevel level = (ClientLevel) clientLevelWrapper.getWrappedMcObject();
+		if (minecraft.level != level 
+			|| minecraft.getConnection() == null 
+			|| minecraft.getSingleplayerServer() != null)
+		{
+			return false;
+		}
+		
+		ServerSeed serverSeed = this.getServerSeed();
+		try
+		{
+			if (serverSeed.searchLevelRef.get() != level)
+			{
+				serverSeed.searchLevelRef = new WeakReference<>(level);
+				serverSeed.knownSeeds = this.readConfig();
+				serverSeed.isSearching = !serverSeed.foundSeed.isPresent() 
+					&& isVanillaDimension(level.dimension()) 
+					&& !this.findSeed(clientLevelWrapper).isPresent();
+			}
+			if (!serverSeed.isSearching || !Config.Client.SeedTerrain.findServerSeed.get())
+			{
+				this.seedFinder.stop();
+				return false;
+			}
+			
+			#if MC_VER <= MC_26_3_0
+			long levelHashedSeed = clientLevelWrapper.getHashedSeed();
+			OptionalLong seed = this.seedFinder.update(level, Collections.emptyList(), (possibleSeed) -> BiomeManager.obfuscateSeed(possibleSeed) == levelHashedSeed);
+			#else
+			OptionalLong seed = this.seedFinder.update(level, serverSeed.knownSeeds, /*isSeed*/ null);
+			#endif
+			if (!seed.isPresent())
+			{
+				return false;
+			}
+			
+			
+			serverSeed.isSearching = false;
+			serverSeed.foundSeed = seed;
+			// has to be compared (again)
+			serverSeed.terrainSeed = null;
+			serverSeed.isNewSeed = !serverSeed.knownSeeds.contains(seed.getAsLong());
+			if (serverSeed.isNewSeed)
+			{
+				ClientApi.INSTANCE.queueFastChatMessage("Distant Horizons: Found the seed of this server, type "+MinecraftTextFormat.YELLOW+"/seed"+MinecraftTextFormat.CLEAR_FORMATTING+" to see it.");
+				this.addToConfig(seed.getAsLong());
+			}
+			return true;
+		}
+		catch (Exception e)
+		{
+			LOGGER.error("Unable to look for the seed of this server, error: ["+e.getMessage()+"].", e);
+			serverSeed.isSearching = false;
+			return false;
+		}
 	}
 	#endif
 	
@@ -255,9 +387,10 @@ public class SeedWorldProvider implements ISeedWorldProvider
 	@Override
 	public void setServerSeed(long seed) { this.serverSeed = seed; }
 	
+	private static Path getConfigPath() { return Minecraft.getInstance().gameDirectory.toPath().resolve("config").resolve(CONFIG_FILE_NAME); }
 	private List<Long> readConfig() throws IOException
 	{
-		Path configPath = Minecraft.getInstance().gameDirectory.toPath().resolve("config").resolve(CONFIG_FILE_NAME);
+		Path configPath = getConfigPath();
 		if (!Files.exists(configPath))
 		{
 			Files.createDirectories(configPath.getParent());
@@ -289,6 +422,40 @@ public class SeedWorldProvider implements ISeedWorldProvider
 		}
 		return seeds;
 	}
+	#if (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0)
+	private void addToConfig(long seed)
+	{
+		try
+		{
+			// may not exist yet
+			this.readConfig();
+			
+			Path configPath = getConfigPath();
+			String oldText = new String(Files.readAllBytes(configPath), StandardCharsets.UTF_8);
+			String serverName = SeedFinder.getServerName().replaceAll("\\s+", " ");
+			String newText = (oldText.isEmpty() || oldText.endsWith("\n") ? "" : "\n")
+				+ "# Found automatically on " + serverName + "\n"
+				+ seed + "\n";
+			Files.write(configPath, newText.getBytes(StandardCharsets.UTF_8), StandardOpenOption.APPEND);
+		}
+		catch (IOException e)
+		{
+			// can still be used until the player disconnects
+			LOGGER.error("Unable to save the seed of this server to ["+CONFIG_FILE_NAME+"], error: ["+e.getMessage()+"].", e);
+		}
+	}
+	/** Keeps the seed in the file, but as a comment. */
+	private void disableInConfig(long seed) throws IOException
+	{
+		Path configPath = getConfigPath();
+		List<String> lines = Files.readAllLines(configPath, StandardCharsets.UTF_8);
+		lines.replaceAll((line) -> line.trim().equals(Long.toString(seed)) 
+			? "# not used, this server has a different world generation: " + seed 
+			: line);
+		Files.write(configPath, lines, StandardCharsets.UTF_8);
+	}
+	#endif
+	
 	private static final String DEFAULT_CONFIG = ""
 		+ "# Distant Horizons - seed generation for multiplayer\n"
 		+ "#\n"
@@ -601,6 +768,9 @@ public class SeedWorldProvider implements ISeedWorldProvider
 	@Override
 	public synchronized void closeAll()
 	{
+		#if (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0)
+		this.seedFinder.stop();
+		#endif
 		// the next server may use another seed
 		this.serverSeed = null;
 		this.closeGhostServer();

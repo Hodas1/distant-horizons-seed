@@ -118,6 +118,12 @@ public class FabricClientProxy implements AbstractModInitializer.IEventProxy
 		
 		
 		
+		#if (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0)
+		SeedCommand.register();
+		#endif
+		
+		
+		
 		//==============//
 		// chunk events //
 		//==============//
@@ -155,6 +161,10 @@ public class FabricClientProxy implements AbstractModInitializer.IEventProxy
 			if (MC.clientConnectedToDedicatedServer())
 			{
 				ClientChunkChangeTracker.INSTANCE.tick(client.level);
+				if (client.level != null)
+				{
+					ClientApi.INSTANCE.updateSeedSearch(ClientLevelWrapper.getWrapper(client.level));
+				}
 			}
 		});
 		#endif

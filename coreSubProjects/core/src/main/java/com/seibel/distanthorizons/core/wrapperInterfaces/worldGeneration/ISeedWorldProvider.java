@@ -25,6 +25,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
+import java.util.OptionalLong;
 
 /**
  * Provides hidden server levels that use the same seed as the multiplayer
@@ -46,6 +47,17 @@ public interface ISeedWorldProvider extends IBindable
 	 * Has to be called before the levels are loaded.
 	 */
 	default void setServerSeed(long seed) { }
+	
+	/** 
+	 * Tries to find the seed if it isn't known yet. <br>
+	 * Should be called regularly on the client thread once the level was loaded.
+	 * 
+	 * @return true if the seed was found just now, the level has to be loaded again to use it
+	 */
+	default boolean updateSeedSearch(@NotNull IClientLevelWrapper clientLevelWrapper) { return false; }
+	
+	/** @return the seed of the world the player is in, empty if it isn't known */
+	default OptionalLong getCurrentSeed() { return OptionalLong.empty(); }
 	
 	/** @return true if the user configured a seed (or the server provided it) and that seed matches the one used by the given level */
 	boolean hasSeedFor(@NotNull IClientLevelWrapper clientLevelWrapper);

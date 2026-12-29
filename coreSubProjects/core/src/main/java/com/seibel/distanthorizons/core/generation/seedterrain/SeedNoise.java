@@ -121,6 +121,9 @@ public final class SeedNoise
 			this.high = high;
 		}
 		
+		/** @param positionHash {@link SeedBedrockSolver#getPositionHash} */
+		public Random at(long positionHash) { return new Random(positionHash ^ this.low, this.high); }
+		
 		public Random fromName(String name)
 		{
 			try

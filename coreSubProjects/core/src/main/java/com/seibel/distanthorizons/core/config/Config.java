@@ -162,6 +162,19 @@ public class Config
 					+ "")
 				.build();
 			
+			public static ConfigEntry<Boolean> findServerSeed = new ConfigEntry.Builder<Boolean>()
+				.set(true)
+				.comment(""
+					+ "Finds the seed of the server you are playing on. \n"
+					+ "\n"
+					+ "The bedrock around you is remembered while you are in the Overworld, \n"
+					+ "once you go to the Nether the seed can be calculated from both. \n"
+					+ "It's saved in the seeds file, nothing is sent to the server. \n"
+					+ "\n"
+					+ "Disable this on servers that don't allow it. \n"
+					+ "")
+				.build();
+			
 			public static ConfigEntry<Boolean> prioritizeMovement = new ConfigEntry.Builder<Boolean>()
 				.set(true)
 				.comment(""
@@ -1524,6 +1537,10 @@ public class Config
 				{
 					public static ConfigUIComment f3ScreenHeader = new ConfigUIComment.Builder().setParentConfigClass(F3Screen.class).build();
 					
+					public static ConfigEntry<Boolean> showSeed = new ConfigEntry.Builder<Boolean>()
+						.set(true)
+						.comment("Shows the seed of the world you are in, if it's known.")
+						.build();
 					public static ConfigEntry<Boolean> showPlayerPos = new ConfigEntry.Builder<Boolean>()
 						.set(true)
 						.comment("Shows the player's LOD position.")

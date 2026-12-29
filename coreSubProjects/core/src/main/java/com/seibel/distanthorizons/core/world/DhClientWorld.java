@@ -266,6 +266,28 @@ public class DhClientWorld extends AbstractDhWorld implements IDhClientWorld
 		return false;
 	}
 	
+	/** 
+	 * Has to be called on the client thread, but not while rendering. 
+	 * @return true if the level was unloaded, it will use the seed once it's loaded again 
+	 */
+	public boolean updateSeedSearch(@NotNull IClientLevelWrapper clientLevelWrapper)
+	{
+		ISeedWorldProvider seedWorldProvider = SingletonInjector.INSTANCE.get(ISeedWorldProvider.class);
+		DhClientLevel level = this.getLevel(clientLevelWrapper);
+		if (seedWorldProvider == null
+			// the configured seeds are checked before the level is loaded
+			|| level == null
+			|| level.getClientLevelWrapper() != clientLevelWrapper)
+		{
+			return false;
+		}
+		
+		return seedWorldProvider.updateSeedSearch(clientLevelWrapper)
+			// these levels get their terrain from the server
+			&& !(clientLevelWrapper instanceof IServerKeyedClientLevel)
+			&& this.unloadLevel(clientLevelWrapper);
+	}
+	
 	@Override
 	public void addDebugMenuStringsToList(List<String> messageList)
 	{
