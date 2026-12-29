@@ -71,8 +71,11 @@ public class SurfaceChunk extends ProtoChunk
 	private static final BlockState AIR = Blocks.AIR.defaultBlockState();
 	/** never changed by caves or the surface, so it's used for everything that isn't calculated */
 	private static final BlockState UNKNOWN = Blocks.BEDROCK.defaultBlockState();
-	private static final PalettedContainer<BlockState> STONE_BLOCKS = createBlocks(Blocks.STONE.defaultBlockState());
-	private static final PalettedContainer<BlockState> DEEPSLATE_BLOCKS = createBlocks(Blocks.DEEPSLATE.defaultBlockState());
+	private static final BlockState STONE = Blocks.STONE.defaultBlockState();
+	private static final BlockState DEEPSLATE = Blocks.DEEPSLATE.defaultBlockState();
+	#if MC_VER > MC_1_21_1
+	private static final Strategy<BlockState> BLOCK_STRATEGY = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
+	#endif
 	
 	
 	/** null if the whole chunk should be calculated */
@@ -250,8 +253,8 @@ public class SurfaceChunk extends ProtoChunk
 				break;
 			}
 			
-			PalettedContainer<BlockState> blocks = (sectionMinY >= 0) ? STONE_BLOCKS : DEEPSLATE_BLOCKS;
-			this.sections[i] = new LevelChunkSection(blocks.copy(), this.sections[i].getBiomes());
+			// PalettedContainer.copy() can't be used here, in some versions changing the copy would also change the original
+			this.sections[i] = new LevelChunkSection(createBlocks((sectionMinY >= 0) ? STONE : DEEPSLATE), this.sections[i].getBiomes());
 		}
 	}
 	
@@ -309,7 +312,7 @@ public class SurfaceChunk extends ProtoChunk
 		#if MC_VER <= MC_1_21_1
 		return new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, block, PalettedContainer.Strategy.SECTION_STATES);
 		#else
-		return new PalettedContainer<>(block, Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY));
+		return new PalettedContainer<>(block, BLOCK_STRATEGY);
 		#endif
 	}
 	
