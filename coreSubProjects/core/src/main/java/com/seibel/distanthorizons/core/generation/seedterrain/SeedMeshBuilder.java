@@ -57,16 +57,31 @@ public final class SeedMeshBuilder
 	
 	/** columns at least this wide use the average color of all blocks instead of a single one */
 	private static final int MIN_AVERAGE_COLOR_STEP = 16;
-	/** single trees are too small to be seen in larger columns */
+	/** single trees are too small to be seen in larger columns, so multiple of them are drawn as one */
 	private static final int MAX_SINGLE_TREE_STEP = 8;
+	/** farther away the trees only change the color of the ground */
+	private static final int MAX_TREE_GROUP_STEP = 32;
+	/** how much higher a group of trees is each time its width is doubled */
+	private static final float TREE_GROUP_HEIGHT = 1.5f;
 	/** how much ground is hidden by a distant tree, compared to the ground below it */
 	private static final float HIDDEN_BY_TREE = 6.0f;
+	/** the same if groups of trees are drawn as well */
+	private static final float HIDDEN_BY_TREE_GROUP = 2.5f;
 	/** farther away there's no transparent water next to it */
 	private static final int MAX_WATER_BORDER_STEP = 16;
-	/** houses would be smaller than a pixel in larger columns */
-	private static final int MAX_BUILDING_STEP = 8;
+	/** farther away all buildings are simple boxes */
+	private static final int MAX_DETAILED_BUILDING_STEP = 8;
+	/** even villages would be smaller than a few pixels in larger columns */
+	private static final int MAX_BUILDING_STEP = 32;
+	/** smaller buildings (lamps, wells, etc.) aren't shown, compared to the width of a column */
+	private static final int MIN_BUILDING_SHARE = 4;
 	/** steepest slope that can have trees, in blocks per block */
 	private static final float MAX_FOREST_SLOPE = 2.0f;
+	/** the columns are larger than a single tree */
+	private static final int MIN_ROUGH_FOREST_STEP = 8;
+	/** how different the height of distant forests is, compared to their highest trees */
+	private static final float MAX_FOREST_ROUGHNESS = 0.9f;
+	private static final float FOREST_GAP_DARKNESS = 0.42f;
 	/** trees shade each other */
 	private static final float FOREST_BRIGHTNESS = 0.88f;
 	/** the top of a grass block's sides is green */
@@ -151,7 +166,7 @@ public final class SeedMeshBuilder
 		{
 			this.addBuildings(area);
 		}
-		if (this.showTrees && this.step <= MAX_SINGLE_TREE_STEP)
+		if (this.showTrees && this.step <= MAX_TREE_GROUP_STEP)
 		{
 			this.addSingleTrees(area);
 		}
@@ -184,8 +199,14 @@ public final class SeedMeshBuilder
 					
 					// the average of multiple trees doesn't change as much as a single one
 					float randomness = 1.0f / (1.0f + this.step / 16.0f);
-					float random = 0.5f + (SeedTerrain.random(blockX, blockZ, 7) - 0.5f) * randomness + (area.patch[index] - 0.5f) * 0.4f;
+					float cornerRandom = SeedTerrain.random(blockX, blockZ, 7) - 0.5f;
+					float random = 0.5f + cornerRandom * randomness + (area.patch[index] - 0.5f) * 0.4f;
 					float treeTop = look.treeMinTop + (look.treeMaxTop - look.treeMinTop) * random;
+					if (this.step >= MIN_ROUGH_FOREST_STEP)
+					{
+						// that would look like a smooth green hill, higher groups of trees next to gaps still look like a forest
+						treeTop += cornerRandom * Math.min(MAX_FOREST_ROUGHNESS * look.treeMaxTop, this.step * 0.75f);
+					}
 					topY += treeTop * Math.min(1.0f, forest + 0.15f);
 				}
 				this.cornerForest[index] = forest;
@@ -252,7 +273,8 @@ public final class SeedMeshBuilder
 					{
 						// Too small to be seen on their own but they still change the color.
 						// Seen from the side each tree also hides the ground behind it, not only the ground below it. 
-						forest = (this.step > MAX_SINGLE_TREE_STEP) ? 1.0f - (float) Math.pow(1.0f - look.look.treeShare, HIDDEN_BY_TREE) : 0.0f;
+						float hiddenByTree = (this.step > MAX_TREE_GROUP_STEP) ? HIDDEN_BY_TREE : HIDDEN_BY_TREE_GROUP;
+						forest = (this.step > MAX_SINGLE_TREE_STEP) ? 1.0f - (float) Math.pow(1.0f - look.look.treeShare, hiddenByTree) : 0.0f;
 					}
 					if (forest > 0.0f)
 					{
@@ -260,6 +282,12 @@ public final class SeedMeshBuilder
 						color = mix(color, leavesColor, forest);
 						brightness *= 1.0f - (1.0f - FOREST_BRIGHTNESS) * forest;
 						brightness *= 1.0f + (SeedTerrain.random(this.minBlockX + x * this.step, this.minBlockZ + z * this.step, 8) - 0.5f) * 0.14f * forest;
+						if (this.step >= MIN_ROUGH_FOREST_STEP && look.look.treeShare >= SeedTrees.DENSE_SHARE)
+						{
+							// there's less light between the trees
+							float cornerRandom = SeedTerrain.random(this.minBlockX + x * this.step, this.minBlockZ + z * this.step, 7) - 0.5f;
+							brightness *= 1.0f + cornerRandom * FOREST_GAP_DARKNESS * forest;
+						}
 					}
 				}
 				color = multiply(color, brightness);
@@ -461,15 +489,22 @@ public final class SeedMeshBuilder
 		int maxCellX = Math.floorDiv(this.minBlockX + sectionWidth - 1, cellWidth);
 		int maxCellZ = Math.floorDiv(this.minBlockZ + sectionWidth - 1, cellWidth);
 		// fewer but wider trees if they are farther away
+		int groupWidth = Math.max(1, this.step / MAX_SINGLE_TREE_STEP);
 		boolean onlyHalf = this.step > 4 && look.look.treeShare > 0.06f;
-		int treeWidth = SeedTrees.TREE_WIDTH + (onlyHalf ? 2 : 0);
+		int treeWidth = (SeedTrees.TREE_WIDTH + (onlyHalf ? 2 : 0)) * groupWidth;
+		float treeHeight = (float) Math.pow(TREE_GROUP_HEIGHT, Integer.numberOfTrailingZeros(groupWidth));
 		float[] height = area.grid.height;
 		
 		for (int cellX = Math.floorDiv(this.minBlockX, cellWidth); cellX <= maxCellX; cellX++)
 		{
 			for (int cellZ = Math.floorDiv(this.minBlockZ, cellWidth); cellZ <= maxCellZ; cellZ++)
 			{
-				if (onlyHalf && ((cellX + cellZ) & 1) != 0)
+				if (groupWidth > 1 
+					&& (Math.floorMod(cellX, groupWidth) != 0 || Math.floorMod(cellZ, groupWidth) != 0))
+				{
+					continue;
+				}
+				if (onlyHalf && ((cellX / groupWidth + cellZ / groupWidth) & 1) != 0)
 				{
 					continue;
 				}
@@ -500,7 +535,7 @@ public final class SeedMeshBuilder
 					continue;
 				}
 				
-				float treeTop = SeedTrees.getTreeTop(look.look, cellX, cellZ);
+				float treeTop = SeedTrees.getTreeTop(look.look, cellX, cellZ) * treeHeight;
 				int bottomY = (int) (ground + treeTop * 0.25f) - this.levelMinY;
 				int topY = Math.round(ground + treeTop) - this.levelMinY;
 				int blockCount = this.terrain.blocks.length;
@@ -549,6 +584,15 @@ public final class SeedMeshBuilder
 			int biome = area.biome[column];
 			int wallColor = ColorUtil.setAlpha(this.terrain.levelWrapper.getBlockColor(this.centerPos, this.terrain.biomes[biome], this.emptyDataSource, building.wallBlock), 255);
 			int roofColor = ColorUtil.setAlpha(this.terrain.levelWrapper.getBlockColor(this.centerPos, this.terrain.biomes[biome], this.emptyDataSource, building.roofBlock), 255);
+			if (this.step > MAX_DETAILED_BUILDING_STEP)
+			{
+				if (Math.min(widthX, widthZ) * MIN_BUILDING_SHARE >= this.step)
+				{
+					this.quadBuilder.addSlopedQuad(EDhDirection.UP, x, topY, z, widthX, widthZ, 0, this.heightUnit, roofColor, MAX_LIGHT);
+					this.addWalls(x, bottomY, z, widthX, widthZ, Math.max(1, topY - bottomY), mix(wallColor, roofColor, 0.4f));
+				}
+				continue;
+			}
 			this.addWalls(x, bottomY, z, widthX, widthZ, wallTopY - bottomY, wallColor);
 			this.addRoof(building, x, z, widthX, widthZ, wallTopY, topY, wallColor, roofColor);
 		}
