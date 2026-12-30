@@ -687,7 +687,6 @@ public class FullDataToRenderDataTransformer
 		int lastColor = 0;
 		int lastBottom = -10_000;
 		IBlockStateWrapper lastBlock = null;
-		boolean airAfterLastBlock = false;
 		
 		// there are several instances where we'll want
 		// to copy the top datapoint down and override the one below it
@@ -774,26 +773,13 @@ public class FullDataToRenderDataTransformer
 				colorToApplyToNextBlock = -1;
 				skylightToApplyToNextBlock = -1;
 				blocklightToApplyToNextBlock = -1;
-				airAfterLastBlock = true;
 			}
 			
 			
 			
-			//=================//
-			// special case:   //
-			// water under ice //
-			//=================//
-			
-			// is this block water and the one above it ice?
-			if (block.getMaterialId() == EDhApiBlockMaterial.WATER.index
-				&& lastBlock != null
-				&& lastBlock.isIceBlock()
-				&& !airAfterLastBlock)
-			{
-				// Replace the water with ice to prevent rendering water
-				// under the frozen lakes (which looks bad).
-				block = lastBlock;
-			}
+			// Water under ice stays water. 
+			// It used to be replaced with ice down to the ground, 
+			// in frozen oceans with open water between the ice that looked like pillars of ice standing in the water.
 			
 			
 			
@@ -1060,7 +1046,6 @@ public class FullDataToRenderDataTransformer
 			lastBottom = bottomY;
 			lastColor = color;
 			lastBlock = block;
-			airAfterLastBlock = false;
 			
 			if (canSeeBlockBelow(block, modelsInThisColumn))
 			{
