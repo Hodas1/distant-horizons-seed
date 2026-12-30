@@ -21,6 +21,9 @@ package com.seibel.distanthorizons.common.wrappers.worldGeneration.seed;
 
 import com.seibel.distanthorizons.core.api.internal.ClientApi;
 import com.seibel.distanthorizons.core.generation.seedterrain.SeedBedrockSolver;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedStructureDetector.Detection;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedStructureSolver;
+import com.seibel.distanthorizons.core.generation.seedterrain.SeedStructureSolver.Observation;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -39,10 +42,12 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongPredicate;
 import java.util.function.Supplier;
 
@@ -53,6 +58,8 @@ import java.util.function.Supplier;
  * Once the player goes to the Nether its bedrock is added, and the seed can be calculated. 
  * (up to MC 26.3 the Nether is enough, servers also send a hash of their seed there)
  * See {@link SeedBedrockSolver}. <br>
+ * Structures in the Overworld can be used instead of the Nether, 
+ * once enough of them were seen (see {@link SeedStructureScanner} and {@link SeedStructureSolver}). <br>
  * Only reads what the game already has, nothing is sent to the server. <br><br>
  *
  * Everything except the calculation runs on the render thread.
@@ -76,6 +83,12 @@ class SeedFinder
 	private static final int MAX_FAILED_TRIES = 3;
 	/** servers can have multiple worlds, and the client can't tell if it's in the same one as before */
 	private static final int MAX_OVERWORLD_COUNT = 8;
+	private static final int MAX_STRUCTURE_COUNT = 64;
+	/** 
+	 * A wrongly recognized structure makes the seed impossible to find, 
+	 * so each one is left out once if nothing was found (each try takes about a second).
+	 */
+	private static final int MAX_STRUCTURE_COUNT_TO_LEAVE_OUT = 12;
 	
 	
 	/** what is known about a server, also used after reconnecting */
@@ -85,6 +98,12 @@ class SeedFinder
 		final ArrayList<long[]> overworldBedrock = new ArrayList<>();
 		/** the lower 48 bits, there can be multiple possibilities */
 		List<Long> structureSeeds = Collections.emptyList();
+		
+		/** where structures in the Overworld start */
+		final ArrayList<Observation> structures = new ArrayList<>();
+		/** places where two different structures were recognized, one of them is wrong */
+		final HashSet<Observation> conflictingStructures = new HashSet<>();
+		boolean hasNewStructures = false;
 	}
 	private final Map<String, ServerInfo> infoByServer = new HashMap<>();
 	
@@ -106,6 +125,8 @@ class SeedFinder
 	}
 	@Nullable
 	private LevelBedrock bedrock = null;
+	@Nullable
+	private SeedStructureScanner structureScanner = null;
 	
 	private static class Result
 	{
@@ -151,8 +172,7 @@ class SeedFinder
 		
 		ResourceKey<Level> dimension = level.dimension();
 		if (dimension != Level.NETHER
-			// the hash can be used instead of the Overworld 
-			&& !(dimension == Level.OVERWORLD && isSeed == null))
+			&& dimension != Level.OVERWORLD)
 		{
 			return OptionalLong.empty();
 		}
@@ -161,6 +181,7 @@ class SeedFinder
 		{
 			this.stop();
 			this.bedrock = new LevelBedrock(level);
+			this.structureScanner = (dimension == Level.OVERWORLD) ? new SeedStructureScanner(level) : null;
 		}
 		
 		if (this.future != null)
@@ -192,18 +213,33 @@ class SeedFinder
 					this.bedrock.failedTries++;
 				}
 			}
+			else if (!result.structureSeeds.isEmpty())
+			{
+				// from structures, the Overworld's bedrock will finish it once there's enough
+				this.getServerInfo().structureSeeds = result.structureSeeds;
+			}
 		}
 		
 		if (this.bedrock.failedTries < MAX_FAILED_TRIES)
 		{
-			this.readChunks(this.bedrock, nowMs);
 			if (dimension == Level.NETHER)
 			{
+				this.readChunks(this.bedrock, nowMs);
 				this.tryNether(this.bedrock, nowMs, knownSeeds, isSeed);
 			}
-			else
+			// the hash can be used instead of the Overworld's bedrock
+			else if (isSeed == null)
 			{
+				this.readChunks(this.bedrock, nowMs);
 				this.tryOverworld(this.bedrock, knownSeeds);
+			}
+		}
+		if (dimension == Level.OVERWORLD)
+		{
+			this.readStructures();
+			if (this.future == null)
+			{
+				this.tryStructures(this.bedrock, isSeed);
 			}
 		}
 		return OptionalLong.empty();
@@ -215,6 +251,7 @@ class SeedFinder
 		this.runId++;
 		this.future = null;
 		this.bedrock = null;
+		this.structureScanner = null;
 	}
 	
 	//endregion
@@ -397,6 +434,113 @@ class SeedFinder
 					: "the Overworld is needed to find the seed of this server."));
 			return new Result(seed, (seed.isPresent() || isSeed != null) ? Collections.emptyList() : structureSeeds);
 		});
+	}
+	
+	private void tryStructures(LevelBedrock bedrock, @Nullable LongPredicate isSeed)
+	{
+		ServerInfo info = this.getServerInfo();
+		if (!info.hasNewStructures)
+		{
+			return;
+		}
+		info.hasNewStructures = false;
+		
+		ArrayList<Observation> structures = new ArrayList<>(info.structures);
+		if (!SeedStructureSolver.isSolvable(structures))
+		{
+			return;
+		}
+		
+		ArrayList<long[]> overworlds = new ArrayList<>(info.overworldBedrock);
+		if (isSeed == null)
+		{
+			overworlds.add(0, bedrock.floor.toLongArray());
+		}
+		int currentRunId = this.runId + 1;
+		BooleanSupplier isCancelled = () -> this.runId != currentRunId;
+		this.start(() ->
+		{
+			long startMs = System.currentTimeMillis();
+			int threadCount = Math.max(1, Runtime.getRuntime().availableProcessors() / 2);
+			List<Long> structureSeeds = SeedStructureSolver.findStructureSeeds(structures, threadCount, isCancelled);
+			for (int i = 0; structureSeeds.isEmpty() 
+				&& i < structures.size() 
+				&& structures.size() <= MAX_STRUCTURE_COUNT_TO_LEAVE_OUT 
+				&& !isCancelled.getAsBoolean(); i++)
+			{
+				ArrayList<Observation> others = new ArrayList<>(structures);
+				others.remove(i);
+				if (SeedStructureSolver.isSolvable(others))
+				{
+					structureSeeds = SeedStructureSolver.findStructureSeeds(others, threadCount, isCancelled);
+				}
+			}
+			
+			OptionalLong seed = OptionalLong.empty();
+			if (!structureSeeds.isEmpty() && isSeed != null)
+			{
+				seed = SeedBedrockSolver.findSeed(structureSeeds, isSeed);
+			}
+			for (int i = 0; i < overworlds.size() && !structureSeeds.isEmpty() && !seed.isPresent(); i++)
+			{
+				seed = SeedBedrockSolver.findSeed(structureSeeds, overworlds.get(i));
+			}
+			
+			// neither the seed nor the structures' positions are logged, people share their logs
+			LOGGER.info("Compared the positions of ["+structures.size()+"] structures in ["+(System.currentTimeMillis() - startMs)+"] ms, "
+				+ (seed.isPresent() ? "found the seed of this server."
+					: structureSeeds.isEmpty() ? "they don't match a seed yet."
+					: "more of the Overworld's bedrock is needed to finish finding the seed."));
+			return new Result(seed, (seed.isPresent() || isSeed != null) ? Collections.emptyList() : structureSeeds);
+		});
+	}
+	
+	private void readStructures()
+	{
+		Minecraft minecraft = Minecraft.getInstance();
+		Entity camera = minecraft.getCameraEntity();
+		if (this.structureScanner == null || camera == null)
+		{
+			return;
+		}
+		
+		List<Detection> detections = this.structureScanner.update(camera.getBlockX() >> 4, camera.getBlockZ() >> 4, minecraft.options.getEffectiveRenderDistance());
+		for (Detection detection : detections)
+		{
+			this.addStructure(detection);
+		}
+	}
+	private void addStructure(Detection detection)
+	{
+		Observation structure = detection.observation;
+		ServerInfo info = this.getServerInfo();
+		if (structure == null 
+			|| info.conflictingStructures.contains(structure))
+		{
+			return;
+		}
+		
+		int index = info.structures.indexOf(structure);
+		if (index >= 0)
+		{
+			Observation known = info.structures.get(index);
+			if (known.offsetX != structure.offsetX 
+				|| known.offsetZ != structure.offsetZ)
+			{
+				// only one of them can start in that region
+				info.structures.remove(index);
+				info.conflictingStructures.add(structure);
+			}
+			return;
+		}
+		
+		info.structures.add(structure);
+		while (info.structures.size() > MAX_STRUCTURE_COUNT)
+		{
+			info.structures.remove(0);
+		}
+		info.hasNewStructures = true;
+		LOGGER.info("Found a ["+detection.structureName+"], ["+info.structures.size()+"] structures can be used to find the seed of this server.");
 	}
 	
 	private void start(Supplier<Result> calculation)
