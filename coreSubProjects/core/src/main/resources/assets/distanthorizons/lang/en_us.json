@@ -123,7 +123,7 @@
   "distanthorizons.config.client.seedTerrain.findServerSeed":
     "Find The Server's Seed",
   "distanthorizons.config.client.seedTerrain.findServerSeed.@tooltip":
-    "Finds the seed of the server you are playing on.\n\nThe bedrock and the structures around you are remembered while you are in the Overworld,\nthe seed is calculated once there are enough of them or once you go to the Nether.\nIt's saved in the seeds file, nothing is sent to the server.\n\nDisable this on servers that don't allow it.",
+    "Finds the seed of the server you are playing on.\n\nThe bedrock and the structures around you are remembered while you are in the Overworld,\nthe seed is calculated once there are enough of them or once you go to the Nether.\nIt's saved in the seeds file, nothing is sent to the server.\n\nOff by default: finding the seed can be against the rules of a server.",
   "distanthorizons.config.client.seedTerrain.prioritizeMovement":
     "Improve Terrain Ahead First",
   "distanthorizons.config.client.seedTerrain.prioritizeMovement.@tooltip":

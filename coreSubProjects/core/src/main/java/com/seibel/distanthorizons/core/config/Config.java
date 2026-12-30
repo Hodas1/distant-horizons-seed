@@ -173,7 +173,7 @@ public class Config
 				.build();
 			
 			public static ConfigEntry<Boolean> findServerSeed = new ConfigEntry.Builder<Boolean>()
-				.set(true)
+				.set(false)
 				.comment(""
 					+ "Finds the seed of the server you are playing on. \n"
 					+ "\n"
@@ -181,7 +181,7 @@ public class Config
 					+ "the seed is calculated once there are enough of them or once you go to the Nether. \n"
 					+ "It's saved in the seeds file, nothing is sent to the server. \n"
 					+ "\n"
-					+ "Disable this on servers that don't allow it. \n"
+					+ "Off by default: finding the seed can be against the rules of a server. \n"
 					+ "")
 				.build();
 			

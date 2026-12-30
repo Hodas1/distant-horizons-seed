@@ -14,7 +14,7 @@ This project isn't affiliated with or supported by the Distant Horizons team. Pl
 ## What's different
 
 - **Seed terrain on multiplayer.** The server doesn't need any mod. Real chunks always replace calculated ones.
-- **Finds the seed itself.** While you play in the Overworld, the bedrock and the structures around you (villages, ruined portals, igloos, desert pyramids, jungle temples, swamp huts) are remembered. A few structures are usually enough to calculate the seed; otherwise it's calculated once you go to the Nether, usually in less than a second. Nothing is sent to the server. Can be turned off with **Find The Server's Seed**.
+- **Finds the seed itself.** While you play in the Overworld, the bedrock and the structures around you (villages, ruined portals, igloos, desert pyramids, jungle temples, swamp huts) are remembered. A few structures are usually enough to calculate the seed; otherwise it's calculated once you go to the Nether, usually in less than a second. Nothing is sent to the server. Off by default, turn it on with **Find The Server's Seed** where it's allowed.
 - **`/seed` and F3 show the seed** once the mod knows it, even if you aren't an operator. Click on the number in the chat to copy it.
 - **The whole horizon after a few seconds.** Terrain past the closest area isn't generated chunk by chunk. A solver calculates only its height and climate directly from the seed, thousands of times faster than generating the chunks.
 - **Forests, snow, villages, temples and outposts** in the distance, simplified. Closer than 32 chunks (adjustable) everything has its real shape. Past about 3,000 blocks groups of trees are drawn as one and buildings are plain boxes, so both stay visible up to about 12,000 blocks. Even farther away trees only color the ground.
@@ -135,7 +135,7 @@ The source still contains the original code for other versions and loaders, but 
 2. Remove any other Distant Horizons jar from the `mods` folder.
 3. Put the jar from this repository's **Releases** page in the `mods` folder.
 4. Join a server. If you know its seed, write it in `config/DistantHorizons-seeds.txt` (created when you join), one seed per line, and join again.
-5. If you don't know it, walk around in the Overworld; if that isn't enough, go to the Nether. Once the seed is found it shows on F3 and with `/seed`, and it's saved in the same file.
+5. If you don't know it and the server allows it, turn on **Find The Server's Seed** in the settings, then walk around in the Overworld; if that isn't enough, go to the Nether. Once the seed is found it shows on F3 and with `/seed`, and it's saved in the same file.
 
 The seed can only be found if the server uses Minecraft's normal bedrock. Servers with flat bedrock or their own world generation don't work.
 

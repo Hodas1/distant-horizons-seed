@@ -37,7 +37,7 @@ jobs:
           Unofficial modified build of Distant Horizons for Fabric, needs Fabric API. Download the jar for your Minecraft version: **26.4** (also 26.4.1), **26.3**, **26.2**, **1.21.11** or **1.21.1**.
 
           **New in this version**
-          - Finds the server's seed by itself, from the bedrock and the structures around you (villages, ruined portals, temples...). Nothing is sent to the server, and it can be turned off
+          - Finds the server's seed by itself, from the bedrock and the structures around you (villages, ruined portals, temples...). Nothing is sent to the server. Off by default, turn it on with **Find The Server's Seed** where it's allowed
           - `/seed` and F3 show the seed once the mod knows it, even if you aren't an operator
           - With the updated `DistantHorizonsShare` plugin you see the other players with their skin and name, also far away
           - Fixed pillars of ice in frozen oceans with open water between the ice
