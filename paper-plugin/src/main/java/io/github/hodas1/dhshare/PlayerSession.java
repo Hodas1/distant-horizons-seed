@@ -39,6 +39,9 @@ final class PlayerSession
 	
 	
 	final UUID playerId;
+	/** if not, only the positions of the other players are sent */
+	final boolean terrainAllowed;
+	final boolean playersAllowed;
 	
 	/** written by the plugin's thread, sent by the server's thread */
 	final ConcurrentLinkedQueue<byte[]> outgoing = new ConcurrentLinkedQueue<>();
@@ -56,13 +59,17 @@ final class PlayerSession
 	
 	double downloadBudget = 0;
 	double uploadBudget;
+	/** nothing is sent while nobody else is in the same world */
+	int sentPlayerCount = 0;
 	
 	
 	
-	PlayerSession(UUID playerId, double uploadBudget)
+	PlayerSession(UUID playerId, double uploadBudget, boolean terrainAllowed, boolean playersAllowed)
 	{
 		this.playerId = playerId;
 		this.uploadBudget = uploadBudget;
+		this.terrainAllowed = terrainAllowed;
+		this.playersAllowed = playersAllowed;
 	}
 	
 	void send(byte[] message)

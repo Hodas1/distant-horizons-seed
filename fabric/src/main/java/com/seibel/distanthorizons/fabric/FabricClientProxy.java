@@ -47,6 +47,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import com.seibel.distanthorizons.common.wrappers.gui.FarPlayerRenderer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
 
@@ -105,6 +106,13 @@ public class FabricClientProxy implements AbstractModInitializer.IEventProxy
 	 * Registers Fabric Events
 	 * @author Ran
 	 */
+	#if MC_VER < MC_1_21_6
+	#elif MC_VER <= MC_1_21_10
+	private static final net.minecraft.resources.ResourceLocation FAR_PLAYERS_ID = net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("distanthorizons", "far_players");
+	#else
+	private static final net.minecraft.resources.Identifier FAR_PLAYERS_ID = net.minecraft.resources.Identifier.fromNamespaceAndPath("distanthorizons", "far_players");
+	#endif
+	
 	@Override
 	public void registerEvents()
 	{
@@ -117,6 +125,22 @@ public class FabricClientProxy implements AbstractModInitializer.IEventProxy
 		#endif
 		
 		
+		
+		// players far away, sent by the server's plugin
+		#if MC_VER < MC_1_21_1
+		#elif MC_VER < MC_1_21_6
+		net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register((graphics, deltaTracker) -> FarPlayerRenderer.render(graphics));
+		#elif MC_VER < MC_26_4_0
+		net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addFirst(FAR_PLAYERS_ID, (graphics, deltaTracker) -> FarPlayerRenderer.render(graphics));
+		#else
+		net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addFirst(FAR_PLAYERS_ID, new net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement()
+		{
+			@Override
+			public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor graphics) { FarPlayerRenderer.render(graphics); }
+			@Override
+			public void update(net.minecraft.client.DeltaTracker deltaTracker) { }
+		});
+		#endif
 		
 		#if (MC_VER == MC_1_21_1 || MC_VER == MC_1_21_11 || MC_VER >= MC_26_2_0)
 		SeedCommand.register();

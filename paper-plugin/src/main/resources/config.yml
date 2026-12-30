@@ -19,5 +19,10 @@ max-storage-megabytes: 2048
 # to find structures and ores with other tools. Only use it if you trust your players.
 share-seed: false
 
+# Players with the mod see where the other players in the same world are, also very far away,
+# with their skin and name. Players in spectator mode, invisible players, players hidden by
+# other plugins and players with the permission distanthorizonsshare.players.hidden are never shown.
+share-player-positions: true
+
 # Worlds that are never shared, for example: [ 'minecraft:the_end' ]
 excluded-worlds: []

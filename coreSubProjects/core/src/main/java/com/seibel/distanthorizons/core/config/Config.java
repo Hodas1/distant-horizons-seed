@@ -162,13 +162,23 @@ public class Config
 					+ "")
 				.build();
 			
+			public static ConfigEntry<Boolean> showFarPlayers = new ConfigEntry.Builder<Boolean>()
+				.set(true)
+				.comment(""
+					+ "Only used if the server has the \"Distant Horizons Share\" plugin. \n"
+					+ "\n"
+					+ "Shows where the other players are, with their skin and name, \n"
+					+ "also when they are much further away than the server sends players. \n"
+					+ "")
+				.build();
+			
 			public static ConfigEntry<Boolean> findServerSeed = new ConfigEntry.Builder<Boolean>()
 				.set(true)
 				.comment(""
 					+ "Finds the seed of the server you are playing on. \n"
 					+ "\n"
-					+ "The bedrock around you is remembered while you are in the Overworld, \n"
-					+ "once you go to the Nether the seed can be calculated from both. \n"
+					+ "The bedrock and the structures around you are remembered while you are in the Overworld, \n"
+					+ "the seed is calculated once there are enough of them or once you go to the Nether. \n"
 					+ "It's saved in the seeds file, nothing is sent to the server. \n"
 					+ "\n"
 					+ "Disable this on servers that don't allow it. \n"

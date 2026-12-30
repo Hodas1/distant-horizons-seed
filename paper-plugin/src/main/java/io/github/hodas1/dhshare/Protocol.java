@@ -22,6 +22,7 @@ final class Protocol
 	static final int MAX_SECTION_BYTES = 600_000;
 	static final int MAX_PARTS = (MAX_SECTION_BYTES / MAX_PART_BYTES) + 1;
 	static final int MAX_POSITIONS = 64;
+	static final int MAX_PLAYERS = 500;
 	
 	// from the client
 	static final byte HELLO = 1;
@@ -30,6 +31,9 @@ final class Protocol
 	static final byte PUT_PART = 4;
 	static final byte CLAIM = 5;
 	
+	/** sent after the version in {@link #HELLO}, older versions of the mod don't send it */
+	static final byte HELLO_WANTS_PLAYERS = 1;
+	
 	// from the server
 	static final byte WELCOME = 1;
 	static final byte INDEX = 2;
@@ -37,6 +41,8 @@ final class Protocol
 	static final byte PUT_RESULT = 4;
 	static final byte CHANGED = 5;
 	static final byte CLAIM_RESULT = 6;
+	/** where the other players in the same world are */
+	static final byte PLAYERS = 7;
 	
 	static final byte STORED = 0;
 	/** somebody else changed the section, it has to be downloaded and merged first */
@@ -45,6 +51,7 @@ final class Protocol
 	
 	static final byte FLAG_UPLOAD_ALLOWED = 1;
 	static final byte FLAG_HAS_SEED = 2;
+	static final byte FLAG_SHARES_PLAYERS = 4;
 	
 	
 	

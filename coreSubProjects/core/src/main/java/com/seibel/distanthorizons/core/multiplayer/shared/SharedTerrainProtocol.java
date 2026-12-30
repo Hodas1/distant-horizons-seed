@@ -40,6 +40,7 @@ public final class SharedTerrainProtocol
 	/** the server may use a lower limit */
 	static final int MAX_SECTION_BYTES = 1_000_000;
 	static final int MAX_POSITIONS = 64;
+	static final int MAX_PLAYERS = 500;
 	
 	// from the client
 	static final byte HELLO = 1;
@@ -48,6 +49,9 @@ public final class SharedTerrainProtocol
 	static final byte PUT_PART = 4;
 	static final byte CLAIM = 5;
 	
+	/** sent after the version in {@link #HELLO}, older versions of the plugin ignore it */
+	static final byte HELLO_WANTS_PLAYERS = 1;
+	
 	// from the server
 	static final byte WELCOME = 1;
 	static final byte INDEX = 2;
@@ -55,6 +59,8 @@ public final class SharedTerrainProtocol
 	static final byte PUT_RESULT = 4;
 	static final byte CHANGED = 5;
 	static final byte CLAIM_RESULT = 6;
+	/** where the other players in the same world are, see {@link FarPlayers} */
+	static final byte PLAYERS = 7;
 	
 	static final byte STORED = 0;
 	static final byte CONFLICT = 1;
@@ -62,6 +68,7 @@ public final class SharedTerrainProtocol
 	
 	static final byte FLAG_UPLOAD_ALLOWED = 1;
 	static final byte FLAG_HAS_SEED = 2;
+	static final byte FLAG_SHARES_PLAYERS = 4;
 	
 	/** the section contains at least one chunk that was sent by the server, not only generated ones */
 	static final byte SECTION_FLAG_EXPLORED = 1;

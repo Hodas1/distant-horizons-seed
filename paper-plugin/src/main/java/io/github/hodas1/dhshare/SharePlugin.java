@@ -5,6 +5,8 @@ import io.github.hodas1.dhshare.PlayerSession.Upload;
 import io.github.hodas1.dhshare.TerrainStore.PutResult;
 import io.github.hodas1.dhshare.TerrainStore.Section;
 import io.github.hodas1.dhshare.TerrainStore.SectionData;
+import org.bukkit.GameMode;
+import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -15,6 +17,7 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.world.WorldLoadEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.plugin.messaging.PluginMessageListener;
+import org.bukkit.potion.PotionEffectType;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.DataInputStream;
@@ -51,6 +54,8 @@ public final class SharePlugin extends JavaPlugin implements Listener, PluginMes
 	private static final int REQUEST_COST_BYTES = 2 * 1024;
 	private static final long CLAIM_TIME_IN_MS = TimeUnit.SECONDS.toMillis(90);
 	private static final int MAX_CLAIMS_PER_PLAYER = 64;
+	/** twice per second, the mod moves them smoothly in between */
+	private static final int PLAYER_UPDATE_TICKS = 10;
 	
 	private record Position(String world, int x, int z) { }
 	private record Claim(UUID player, long expirationTime) { }
@@ -69,6 +74,7 @@ public final class SharePlugin extends JavaPlugin implements Listener, PluginMes
 	private int uploadBytesPerSecond;
 	private long maxStorageBytes;
 	private boolean shareSeed;
+	private boolean sharePlayers;
 	private Set<String> excludedWorlds = Set.of();
 	
 	private double totalDownloadBudget = 0;
@@ -91,6 +97,7 @@ public final class SharePlugin extends JavaPlugin implements Listener, PluginMes
 		this.uploadBytesPerSecond = Math.max(1, this.getConfig().getInt("max-upload-per-player", 256)) * 1024;
 		this.maxStorageBytes = Math.max(1L, this.getConfig().getLong("max-storage-megabytes", 2048)) * 1024 * 1024;
 		this.shareSeed = this.getConfig().getBoolean("share-seed", false);
+		this.sharePlayers = this.getConfig().getBoolean("share-player-positions", true);
 		this.excludedWorlds = Set.copyOf(this.getConfig().getStringList("excluded-worlds"));
 		
 		try
@@ -120,9 +127,14 @@ public final class SharePlugin extends JavaPlugin implements Listener, PluginMes
 		this.getServer().getMessenger().registerOutgoingPluginChannel(this, Protocol.CHANNEL);
 		this.getServer().getMessenger().registerIncomingPluginChannel(this, Protocol.CHANNEL, this);
 		this.getServer().getScheduler().runTaskTimer(this, this::sendQueuedMessages, 1, 1);
+		if (this.sharePlayers)
+		{
+			this.getServer().getScheduler().runTaskTimer(this, this::sendPlayerPositions, PLAYER_UPDATE_TICKS, PLAYER_UPDATE_TICKS);
+		}
 		
 		this.getLogger().info("Sharing " + this.store.getSectionCount() + " sections (" + toMegabytes(this.store.getTotalBytes()) + " MB)."
-			+ (this.shareSeed ? " The seed is sent to every player who has the mod." : ""));
+			+ (this.shareSeed ? " The seed is sent to every player who has the mod." : "")
+			+ (this.sharePlayers ? " Players with the mod see where the others are." : ""));
 	}
 	
 	@Override
@@ -218,7 +230,11 @@ public final class SharePlugin extends JavaPlugin implements Listener, PluginMes
 		PlayerSession session = this.sessions.get(playerId);
 		if (message[0] == Protocol.HELLO)
 		{
-			if (!player.hasPermission("distanthorizonsshare.download"))
+			boolean terrainAllowed = player.hasPermission("distanthorizonsshare.download");
+			// the byte after the version
+			boolean wantsPlayers = message.length >= 4 && (message[3] & Protocol.HELLO_WANTS_PLAYERS) != 0;
+			boolean playersAllowed = this.sharePlayers && wantsPlayers && player.hasPermission("distanthorizonsshare.players");
+			if (!terrainAllowed && !playersAllowed)
 			{
 				return;
 			}
@@ -228,16 +244,16 @@ public final class SharePlugin extends JavaPlugin implements Listener, PluginMes
 			{
 				return;
 			}
-			session = new PlayerSession(playerId, uploadBudget);
+			session = new PlayerSession(playerId, uploadBudget, terrainAllowed, playersAllowed);
 			this.sessions.put(playerId, session);
 			
-			boolean uploadAllowed = player.hasPermission("distanthorizonsshare.upload");
+			boolean uploadAllowed = terrainAllowed && player.hasPermission("distanthorizonsshare.upload");
 			long seed = this.shareSeed ? player.getWorld().getSeed() : 0;
 			PlayerSession newSession = session;
 			this.run(() -> this.onHello(newSession, message, uploadAllowed, seed));
 			return;
 		}
-		if (session == null)
+		if (session == null || !session.terrainAllowed)
 		{
 			return;
 		}
@@ -299,7 +315,9 @@ public final class SharePlugin extends JavaPlugin implements Listener, PluginMes
 			out.writeLong(storeId.getLeastSignificantBits());
 			out.writeInt(Protocol.MAX_SECTION_BYTES);
 			out.writeInt(this.uploadBytesPerSecond);
-			out.writeByte((uploadAllowed ? Protocol.FLAG_UPLOAD_ALLOWED : 0) | (this.shareSeed ? Protocol.FLAG_HAS_SEED : 0));
+			out.writeByte((uploadAllowed ? Protocol.FLAG_UPLOAD_ALLOWED : 0) 
+				| (this.shareSeed ? Protocol.FLAG_HAS_SEED : 0) 
+				| (session.playersAllowed ? Protocol.FLAG_SHARES_PLAYERS : 0));
 			out.writeLong(seed);
 		}));
 	}
@@ -591,6 +609,75 @@ public final class SharePlugin extends JavaPlugin implements Listener, PluginMes
 					}
 				});
 			}
+		}
+	}
+	
+	/** 
+	 * Called every {@link #PLAYER_UPDATE_TICKS} on the server's thread. 
+	 * The mod only draws the players it doesn't already see, so everyone in the same world is sent. 
+	 */
+	private void sendPlayerPositions()
+	{
+		HashMap<World, List<Player>> shownPlayersByWorld = new HashMap<>();
+		for (Player player : this.getServer().getOnlinePlayers())
+		{
+			if (player.getGameMode() == GameMode.SPECTATOR
+				|| player.isDead()
+				|| player.hasPotionEffect(PotionEffectType.INVISIBILITY)
+				|| player.hasPermission("distanthorizonsshare.players.hidden"))
+			{
+				continue;
+			}
+			shownPlayersByWorld.computeIfAbsent(player.getWorld(), (world) -> new ArrayList<>()).add(player);
+		}
+		
+		for (PlayerSession session : this.sessions.values())
+		{
+			if (!session.playersAllowed)
+			{
+				continue;
+			}
+			Player viewer = this.getServer().getPlayer(session.playerId);
+			if (viewer == null)
+			{
+				continue;
+			}
+			
+			ArrayList<Player> shownPlayers = new ArrayList<>();
+			for (Player player : shownPlayersByWorld.getOrDefault(viewer.getWorld(), List.of()))
+			{
+				// for example hidden by a vanish plugin
+				if (player != viewer 
+					&& viewer.canSee(player)
+					&& shownPlayers.size() < Protocol.MAX_PLAYERS)
+				{
+					shownPlayers.add(player);
+				}
+			}
+			if (shownPlayers.isEmpty() && session.sentPlayerCount == 0)
+			{
+				continue;
+			}
+			session.sentPlayerCount = shownPlayers.size();
+			
+			String worldName = viewer.getWorld().getKey().toString();
+			byte[] message = Protocol.write(Protocol.PLAYERS, out ->
+			{
+				out.writeUTF(worldName);
+				out.writeShort(shownPlayers.size());
+				for (Player player : shownPlayers)
+				{
+					Location location = player.getLocation();
+					out.writeLong(player.getUniqueId().getMostSignificantBits());
+					out.writeLong(player.getUniqueId().getLeastSignificantBits());
+					out.writeUTF(player.getName());
+					out.writeDouble(location.getX());
+					out.writeDouble(location.getY());
+					out.writeDouble(location.getZ());
+				}
+			});
+			this.sentBytes.addAndGet(message.length);
+			viewer.sendPluginMessage(this, Protocol.CHANNEL, message);
 		}
 	}
 	
