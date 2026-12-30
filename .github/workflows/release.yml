@@ -37,14 +37,10 @@ jobs:
           Unofficial modified build of Distant Horizons for Fabric, needs Fabric API. Download the jar for your Minecraft version: **26.4** (also 26.4.1), **26.3**, **26.2**, **1.21.11** or **1.21.1**.
 
           **New in this version**
-          - Zooming in loads only what you can see, so it gets sharp much sooner
-          - Distant terrain gets its final detail sooner after joining
-          - Trees and buildings are visible four times farther away, up to about 12,000 blocks
-          - Distant forests are uneven instead of looking like smooth green hills
-          - Mountains get some haze depending on their distance
-          - The render distance can be set to up to 16,384 chunks
-          - Real terrain is generated faster, so more of it is ready before you get there. Most noticeable on Minecraft 1.21.1
-          - Fixed grass and lakes in the wrong places on Minecraft 26.4
+          - Finds the server's seed by itself, from the bedrock and the structures around you (villages, ruined portals, temples...). Nothing is sent to the server, and it can be turned off
+          - `/seed` and F3 show the seed once the mod knows it, even if you aren't an operator
+          - With the updated `DistantHorizonsShare` plugin you see the other players with their skin and name, also far away
+          - Fixed pillars of ice in frozen oceans with open water between the ice
 
           `DistantHorizonsShare` is an optional plugin for Paper servers, it doesn't belong in the `mods` folder.
 

@@ -14,7 +14,7 @@ This project isn't affiliated with or supported by the Distant Horizons team. Pl
 ## What's different
 
 - **Seed terrain on multiplayer.** The server doesn't need any mod. Real chunks always replace calculated ones.
-- **Finds the seed itself.** While you play, the bedrock around you is remembered in the Overworld. Once you go to the Nether the seed is calculated from both, usually in less than a second. Up to Minecraft 26.3 the Nether is enough. Nothing is sent to the server. Can be turned off with **Find The Server's Seed**.
+- **Finds the seed itself.** While you play in the Overworld, the bedrock and the structures around you (villages, ruined portals, igloos, desert pyramids, jungle temples, swamp huts) are remembered. A few structures are usually enough to calculate the seed; otherwise it's calculated once you go to the Nether, usually in less than a second. Nothing is sent to the server. Can be turned off with **Find The Server's Seed**.
 - **`/seed` and F3 show the seed** once the mod knows it, even if you aren't an operator. Click on the number in the chat to copy it.
 - **The whole horizon after a few seconds.** Terrain past the closest area isn't generated chunk by chunk. A solver calculates only its height and climate directly from the seed, thousands of times faster than generating the chunks.
 - **Forests, snow, villages, temples and outposts** in the distance, simplified. Closer than 32 chunks (adjustable) everything has its real shape. Past about 3,000 blocks groups of trees are drawn as one and buildings are plain boxes, so both stay visible up to about 12,000 blocks. Even farther away trees only color the ground.
@@ -31,6 +31,7 @@ This project isn't affiliated with or supported by the Distant Horizons team. Pl
 - **Zoom key** (hold <kbd>C</kbd> by default) with adjustable strength. The zoomed area gets more detail first, and only what you can see is loaded.
 - **Up to 16,384 chunks far.** Mountains get some haze depending on their distance, so you can tell which ones are closer. It starts past 256 chunks and follows the fog settings.
 - **Shared terrain (optional).** With a small server plugin, players see what others explored, built, or generated. See [below](#server-plugin).
+- **Far away players (with the plugin).** On a server with the plugin you see the other players with their skin and name, also thousands of blocks away. Can be turned off with **Show Far Players**.
 
 ### Pictures
 
@@ -134,7 +135,7 @@ The source still contains the original code for other versions and loaders, but 
 2. Remove any other Distant Horizons jar from the `mods` folder.
 3. Put the jar from this repository's **Releases** page in the `mods` folder.
 4. Join a server. If you know its seed, write it in `config/DistantHorizons-seeds.txt` (created when you join), one seed per line, and join again.
-5. If you don't know it, walk around in the Overworld for a moment and then go to the Nether. A chat message tells you when the seed was found, it's saved in the same file.
+5. If you don't know it, walk around in the Overworld; if that isn't enough, go to the Nether. Once the seed is found it shows on F3 and with `/seed`, and it's saved in the same file.
 
 The seed can only be found if the server uses Minecraft's normal bedrock. Servers with flat bedrock or their own world generation don't work.
 
@@ -159,6 +160,7 @@ If you used the first release, your old settings are kept. Set the detailed dist
 - Players who don't have the seed also see the shared terrain.
 - Players that are close to each other split up the work, so nothing is generated twice.
 - Buildings become visible from far away for everyone, including changes made while others are far away.
+- Players with the mod see where the other players in the same world are, also far away (`share-player-positions` in the config). Spectators, invisible players, players hidden by other plugins and players with `distanthorizonsshare.players.hidden` are never shown.
 
 It was tested with Paper 26.4.1, 26.3, 1.21.11 and 1.21.1, with up to two players at the same time.
 
