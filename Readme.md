@@ -31,7 +31,6 @@ This project isn't affiliated with or supported by the Distant Horizons team. Pl
 - **Zoom key** (hold <kbd>C</kbd> by default) with adjustable strength. The zoomed area gets more detail first, and only what you can see is loaded.
 - **Up to 16,384 chunks far.** Mountains get some haze depending on their distance, so you can tell which ones are closer. It starts past 256 chunks and follows the fog settings.
 - **Shared terrain (optional).** With a small server plugin, players see what others explored, built, or generated. See [below](#server-plugin).
-- **Far away players (with the plugin).** On a server with the plugin you see the other players with their skin and name, also thousands of blocks away. Can be turned off with **Show Far Players**.
 
 ### Pictures
 
@@ -160,7 +159,6 @@ If you used the first release, your old settings are kept. Set the detailed dist
 - Players who don't have the seed also see the shared terrain.
 - Players that are close to each other split up the work, so nothing is generated twice.
 - Buildings become visible from far away for everyone, including changes made while others are far away.
-- Players with the mod see where the other players in the same world are, also far away (`share-player-positions` in the config). Spectators, invisible players, players hidden by other plugins and players with `distanthorizonsshare.players.hidden` are never shown.
 
 It was tested with Paper 26.4.1, 26.3, 1.21.11 and 1.21.1, with up to two players at the same time.
 

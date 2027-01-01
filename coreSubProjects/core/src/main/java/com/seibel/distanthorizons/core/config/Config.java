@@ -162,16 +162,6 @@ public class Config
 					+ "")
 				.build();
 			
-			public static ConfigEntry<Boolean> showFarPlayers = new ConfigEntry.Builder<Boolean>()
-				.set(true)
-				.comment(""
-					+ "Only used if the server has the \"Distant Horizons Share\" plugin. \n"
-					+ "\n"
-					+ "Shows where the other players are, with their skin and name, \n"
-					+ "also when they are much further away than the server sends players. \n"
-					+ "")
-				.build();
-			
 			public static ConfigEntry<Boolean> findServerSeed = new ConfigEntry.Builder<Boolean>()
 				.set(false)
 				.comment(""

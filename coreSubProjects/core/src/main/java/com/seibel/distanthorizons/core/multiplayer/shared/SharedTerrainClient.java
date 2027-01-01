@@ -56,8 +56,6 @@ public class SharedTerrainClient
 	private final ThreadPoolExecutor executor = ThreadUtil.makeThreadPool(1, "Shared Terrain", Thread.MIN_PRIORITY, true);
 	
 	private final ConcurrentHashMap<String, SharedTerrainLevel> levelByDimension = new ConcurrentHashMap<>();
-	/** where the other players are, if the server sends it */
-	public final FarPlayers farPlayers = new FarPlayers();
 	
 	private long firstHelloMs = 0;
 	private long lastHelloMs = 0;
@@ -97,17 +95,14 @@ public class SharedTerrainClient
 	//============//
 	//region
 	
-	/** the connection is also used to get the other players' positions */
-	private boolean canConnect()
+	private boolean canBeUsed()
 	{
 		return !this.closed
 			&& this.packetSender != null
 			&& !this.incompatible
-			&& (Config.Client.SeedTerrain.shareTerrain.get() || Config.Client.SeedTerrain.showFarPlayers.get())
+			&& Config.Client.SeedTerrain.shareTerrain.get()
 			&& this.packetSender.canSendToServer();
 	}
-	/** for sharing terrain */
-	private boolean canBeUsed() { return this.canConnect() && Config.Client.SeedTerrain.shareTerrain.get(); }
 	
 	/** @return null if the server doesn't share terrain (yet) */
 	@Nullable
@@ -126,7 +121,7 @@ public class SharedTerrainClient
 	{
 		long now = System.currentTimeMillis();
 		if (this.serverInfo != null
-			|| !this.canConnect()
+			|| !this.canBeUsed()
 			|| now - this.lastHelloMs < HELLO_RETRY_TIME_IN_MS
 			|| this.helloCount >= 3)
 		{
@@ -139,12 +134,7 @@ public class SharedTerrainClient
 		}
 		this.lastHelloMs = now;
 		this.helloCount++;
-		byte flags = Config.Client.SeedTerrain.showFarPlayers.get() ? SharedTerrainProtocol.HELLO_WANTS_PLAYERS : 0;
-		this.send(SharedTerrainProtocol.write(SharedTerrainProtocol.HELLO, out ->
-		{
-			out.writeShort(SharedTerrainProtocol.VERSION);
-			out.writeByte(flags);
-		}));
+		this.send(SharedTerrainProtocol.write(SharedTerrainProtocol.HELLO, out -> out.writeShort(SharedTerrainProtocol.VERSION)));
 	}
 	
 	/** called multiple times per second */
@@ -237,14 +227,7 @@ public class SharedTerrainClient
 				return;
 			}
 			
-			String dimensionName = in.readUTF();
-			if (type == SharedTerrainProtocol.PLAYERS)
-			{
-				this.farPlayers.onMessage(dimensionName, in);
-				return;
-			}
-			
-			SharedTerrainLevel level = this.levelByDimension.get(dimensionName);
+			SharedTerrainLevel level = this.levelByDimension.get(in.readUTF());
 			if (level != null)
 			{
 				level.onMessage(type, in);
@@ -284,8 +267,7 @@ public class SharedTerrainClient
 		
 		boolean uploadAllowed = (flags & SharedTerrainProtocol.FLAG_UPLOAD_ALLOWED) != 0;
 		this.serverInfo = new ServerInfo(storeId, Math.min(maxSectionBytes, SharedTerrainProtocol.MAX_SECTION_BYTES), uploadBytesPerSecond, uploadAllowed);
-		boolean sharesPlayers = (flags & SharedTerrainProtocol.FLAG_SHARES_PLAYERS) != 0;
-		LOGGER.info("This server shares terrain between players, uploads allowed: ["+uploadAllowed+"], provides its seed: ["+hasSeed+"], shows far away players: ["+sharesPlayers+"].");
+		LOGGER.info("This server shares terrain between players, uploads allowed: ["+uploadAllowed+"], provides its seed: ["+hasSeed+"].");
 	}
 	
 	void execute(Runnable runnable)
@@ -327,7 +309,6 @@ public class SharedTerrainClient
 	{
 		this.closed = true;
 		this.executor.shutdown();
-		this.farPlayers.clear();
 		synchronized (this.uploadQueue)
 		{
 			this.uploadQueue.clear();
